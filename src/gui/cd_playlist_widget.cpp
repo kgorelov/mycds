@@ -200,6 +200,7 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
     const float track_text_h = ImGui::GetTextLineHeight();
     const float item_h = std::max(27.0f, track_text_h + 8.0f);
     const float avail_w = ImGui::GetContentRegionAvail().x;
+    static int dblclick_suppress_track = -1;
 
     for (size_t track_idx = 0; track_idx < model.tracks().size(); ++track_idx) {
         const auto& track = model.tracks()[track_idx];
@@ -211,10 +212,19 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
         // Invisible button for row interaction / clicking
         char btn_id[32];
         std::snprintf(btn_id, sizeof(btn_id), "TrackRow_%d", track.number);
-        if (ImGui::InvisibleButton(btn_id, row_size)) {
-            model.jump_to_track(track.number);
-        }
+        const bool clicked = ImGui::InvisibleButton(btn_id, row_size);
         const bool hovered = ImGui::IsItemHovered();
+        const bool double_clicked = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+        if (double_clicked) {
+            dblclick_suppress_track = track.number;
+            model.play_track(track.number);
+        } else if (clicked) {
+            if (dblclick_suppress_track == track.number) {
+                dblclick_suppress_track = -1;
+            } else {
+                model.jump_to_track(track.number);
+            }
+        }
 
         // Row background rendering
         if (is_active) {
@@ -261,6 +271,12 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
             child_draw_list->AddText(ImVec2(title_x, text_y), text_col, title_text.c_str());
             child_draw_list->PopClipRect();
         }
+    }
+
+    if (!model.tracks().empty() && !model.is_eject_menu_open() && !ImGui::GetIO().WantTextInput &&
+        current_track_num > 0 &&
+        (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))) {
+        model.play_track(current_track_num);
     }
 
     ImGui::EndChild();

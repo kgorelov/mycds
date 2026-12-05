@@ -882,3 +882,33 @@ TEST(CdDisplayModelTests, CddbStatusLifecycleAndRetry) {
 
     fs::remove_all(temp_dir, ec);
 }
+
+TEST(CdDisplayModelTests, PlayTrackStartsFromBeginning) {
+    CdDisplayModel model;
+    model.stop();
+    EXPECT_FALSE(model.is_playing());
+
+    // Advance into track 1, then stop
+    model.play();
+    model.update(12.5);
+    model.stop();
+    EXPECT_FALSE(model.is_playing());
+
+    // play_track on track 3 should jump to track 3 at 0.0s and start playing
+    model.play_track(3);
+    EXPECT_TRUE(model.is_playing());
+    EXPECT_EQ(model.current_track_number(), 3);
+    EXPECT_DOUBLE_EQ(model.track_elapsed_seconds(), 0.0);
+
+    // Advance into track 3, then play_track(3) again should restart from 0.0s
+    model.update(10.0);
+    EXPECT_GT(model.track_elapsed_seconds(), 5.0);
+    model.play_track(3);
+    EXPECT_TRUE(model.is_playing());
+    EXPECT_EQ(model.current_track_number(), 3);
+    EXPECT_DOUBLE_EQ(model.track_elapsed_seconds(), 0.0);
+
+    // Invalid track numbers should be ignored
+    model.play_track(999);
+    EXPECT_EQ(model.current_track_number(), 3);
+}

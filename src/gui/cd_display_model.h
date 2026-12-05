@@ -143,6 +143,7 @@ public:
     void next_track();
     void prev_track();
     void jump_to_track(int track_number);
+    void play_track(int track_number);
 
     void set_volume(double vol);
     [[nodiscard]] double volume() const;

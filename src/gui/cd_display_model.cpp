@@ -1407,6 +1407,24 @@ void CdDisplayModel::jump_to_track(int track_number) {
     track_elapsed_seconds_ = 0.0;
 }
 
+void CdDisplayModel::play_track(int track_number) {
+    if (recording_ || tracks_.empty()) {
+        return;
+    }
+    bool found_playable = false;
+    for (size_t i = 0; i < tracks_.size(); ++i) {
+        if (tracks_[i].number == track_number && is_playable_track_index(i)) {
+            found_playable = true;
+            break;
+        }
+    }
+    if (!found_playable) {
+        return;
+    }
+    jump_to_track(track_number);
+    play();
+}
+
 void CdDisplayModel::set_connectivity(ConnectivityStatus status) {
     connectivity_ = status;
 }
