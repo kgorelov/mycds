@@ -395,13 +395,15 @@ int main(int argc, char* argv[]) {
             } else if (ImGui::IsKeyDown(ImGuiKey_RightArrow)) {
                 display_model.seek_forward(20.0 * seek_dt);
             }
-            const bool vol_up = ImGui::IsKeyDown(ImGuiKey_UpArrow);
-            const bool vol_down = ImGui::IsKeyDown(ImGuiKey_DownArrow);
+            const bool vol_up = ImGui::IsKeyDown(ImGuiKey_Equal) || ImGui::IsKeyDown(ImGuiKey_KeypadAdd);
+            const bool vol_down = ImGui::IsKeyDown(ImGuiKey_Minus) || ImGui::IsKeyDown(ImGuiKey_KeypadSubtract);
             static double vol_hold_seconds = 0.0;
             if (vol_up != vol_down) {
                 const bool initial_press =
-                    (vol_up && ImGui::IsKeyPressed(ImGuiKey_UpArrow, false)) ||
-                    (vol_down && ImGui::IsKeyPressed(ImGuiKey_DownArrow, false));
+                    (vol_up && (ImGui::IsKeyPressed(ImGuiKey_Equal, false) ||
+                                ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false))) ||
+                    (vol_down && (ImGui::IsKeyPressed(ImGuiKey_Minus, false) ||
+                                  ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false)));
                 vol_hold_seconds += seek_dt;
                 const double accel = std::min(1.0, vol_hold_seconds / 0.9);
                 const double rate = 0.15 + 1.35 * accel * accel;
@@ -417,10 +419,12 @@ int main(int argc, char* argv[]) {
             if (ImGui::IsKeyPressed(ImGuiKey_R)) {
                 display_model.toggle_repeat();
             }
-            if (ImGui::IsKeyPressed(ImGuiKey_N) || ImGui::IsKeyPressed(ImGuiKey_PageDown)) {
+            if (ImGui::IsKeyPressed(ImGuiKey_N) || ImGui::IsKeyPressed(ImGuiKey_PageDown) ||
+                ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
                 display_model.next_track();
             }
-            if (ImGui::IsKeyPressed(ImGuiKey_P) || ImGui::IsKeyPressed(ImGuiKey_PageUp)) {
+            if (ImGui::IsKeyPressed(ImGuiKey_P) || ImGui::IsKeyPressed(ImGuiKey_PageUp) ||
+                ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
                 display_model.prev_track();
             }
             if (ImGui::IsKeyPressed(ImGuiKey_C)) {
