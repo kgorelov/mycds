@@ -1860,19 +1860,12 @@ void RenderDiskInfoScreen(CdDisplayModel& model) {
     ImGui::PopFont();
 }
 
-void RenderSettingsScreen(CdDisplayModel& model) {
-    static std::string status_msg;
-
-    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
-    ImGui::BeginChild("##SettingsScroll", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_NoBackground);
-    {
+void RenderPlaybackSettingsTab(AppSettings& settings, bool& changed) {
+    ImGui::Spacing();
     ImGui::TextColored(ImVec4(0.78f, 0.82f, 0.88f, 1.0f),
                        "Configure startup and disc-loading playback behavior:");
     ImGui::Spacing();
     ImGui::Spacing();
-
-    AppSettings settings = model.app_settings();
-    bool changed = false;
 
     if (ImGui::Checkbox("Play when started", &settings.play_when_started)) {
         changed = true;
@@ -1885,9 +1878,10 @@ void RenderSettingsScreen(CdDisplayModel& model) {
     }
     ImGui::TextDisabled("    Automatically start playing after loading a CD, image file, or library album.");
     ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
+}
 
+void RenderInterfaceSettingsTab(AppSettings& settings, bool& changed) {
+    ImGui::Spacing();
     ImGui::TextColored(ImVec4(0.78f, 0.82f, 0.88f, 1.0f),
                        "Layout & Optional Widgets:");
     ImGui::Spacing();
@@ -1954,21 +1948,73 @@ void RenderSettingsScreen(CdDisplayModel& model) {
     }
     ImGui::TextDisabled("    Default display mode (List or Covers) for the CD Library.");
     ImGui::Spacing();
+}
 
-    if (changed) {
-        model.set_app_settings(settings);
-        const auto cfg_path = default_settings_path();
-        if (save_app_settings(cfg_path, settings)) {
-            status_msg = "Settings saved to " + cfg_path.string();
-        } else {
-            status_msg = "Settings updated in memory (could not write " + cfg_path.string() + ").";
+void RenderSettingsScreen(CdDisplayModel& model) {
+    static std::string status_msg;
+    static int active_tab = 0;
+
+    struct SettingsTab {
+        const char* label;
+        void (*render)(AppSettings&, bool&);
+    };
+    constexpr SettingsTab kTabs[] = {
+        {"Playback", RenderPlaybackSettingsTab},
+        {"Interface", RenderInterfaceSettingsTab},
+    };
+    constexpr int kNumTabs = static_cast<int>(sizeof(kTabs) / sizeof(kTabs[0]));
+
+    int requested_tab = -1;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.KeyCtrl && !io.KeyAlt && !io.KeySuper) {
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)) {
+            requested_tab = (active_tab + kNumTabs - 1) % kNumTabs;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) {
+            requested_tab = (active_tab + 1) % kNumTabs;
         }
     }
 
-    if (!status_msg.empty()) {
-        ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.25f, 0.90f, 0.45f, 1.0f), "%s", status_msg.c_str());
-    }
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
+    ImGui::BeginChild("##SettingsScroll", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_NoBackground);
+    {
+        AppSettings settings = model.app_settings();
+        bool changed = false;
+
+        ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.11f, 0.13f, 0.17f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(0.16f, 0.30f, 0.38f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_TabSelected, ImVec4(0.12f, 0.42f, 0.52f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_TabDimmed, ImVec4(0.09f, 0.11f, 0.14f, 0.90f));
+        ImGui::PushStyleColor(ImGuiCol_TabDimmedSelected, ImVec4(0.12f, 0.32f, 0.40f, 0.95f));
+
+        if (ImGui::BeginTabBar("##SettingsTabs", ImGuiTabBarFlags_None)) {
+            for (int i = 0; i < kNumTabs; ++i) {
+                const ImGuiTabItemFlags flags =
+                    (requested_tab == i) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+                if (ImGui::BeginTabItem(kTabs[i].label, nullptr, flags)) {
+                    active_tab = i;
+                    kTabs[i].render(settings, changed);
+                    ImGui::EndTabItem();
+                }
+            }
+            ImGui::EndTabBar();
+        }
+
+        ImGui::PopStyleColor(5);
+
+        if (changed) {
+            model.set_app_settings(settings);
+            const auto cfg_path = default_settings_path();
+            if (save_app_settings(cfg_path, settings)) {
+                status_msg = "Settings saved to " + cfg_path.string();
+            } else {
+                status_msg = "Settings updated in memory (could not write " + cfg_path.string() + ").";
+            }
+        }
+
+        if (!status_msg.empty()) {
+            ImGui::Spacing();
+            ImGui::TextColored(ImVec4(0.25f, 0.90f, 0.45f, 1.0f), "%s", status_msg.c_str());
+        }
     }
     ImGui::EndChild();
     ImGui::PopFont();
