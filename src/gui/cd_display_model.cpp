@@ -34,32 +34,18 @@ struct CdDisplayModel::AsyncOpenResult {
 
 namespace {
 
-std::filesystem::path physical_cd_cache_sidecar_path(const mycds::DiscLayout& layout) {
-    std::string disc_id = layout.discMetadata.databaseDiscId;
-    if (disc_id.empty() && !layout.tracks.empty()) {
-        try {
-            disc_id = mycds::calculate_cddb_disc_id(layout.discInfo, layout.tracks).discIdHex;
-        } catch (...) {
-            disc_id = "unknown";
+void try_load_cached_metadata(mycds::DiscLayout& layout, mycds::PlaybackController* controller) {
+    try {
+        const std::filesystem::path sidecar = mycds::MetadataStore::defaultSidecarPath(layout);
+        if (mycds::MetadataStore::exists(sidecar)) {
+            const auto rec = mycds::MetadataStore::loadSidecar(sidecar);
+            mycds::MetadataMatcher::applyToLayout(layout, rec);
+            if (controller) {
+                controller->updateMetadata(layout.discMetadata, layout.trackMetadata);
+            }
         }
+    } catch (...) {
     }
-
-    std::filesystem::path base_dir;
-    if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && xdg[0] != '\0') {
-        base_dir = std::filesystem::path(xdg) / "mycds" / "cddb";
-    } else if (const char* home = std::getenv("HOME"); home && home[0] != '\0') {
-        base_dir = std::filesystem::path(home) / ".config" / "mycds" / "cddb";
-    } else {
-        base_dir = std::filesystem::current_path();
-    }
-    return base_dir / ("disc_" + disc_id + ".mycds.json");
-}
-
-std::filesystem::path resolve_gui_sidecar_save_path(const mycds::DiscLayout& layout) {
-    if (!layout.sourcePath.empty() && layout.sourcePath.rfind("/dev/", 0) == 0) {
-        return physical_cd_cache_sidecar_path(layout);
-    }
-    return mycds::MetadataStore::defaultSidecarPath(layout);
 }
 
 } // namespace
@@ -132,20 +118,8 @@ bool CdDisplayModel::open_disc_source(
     has_real_source_ = true;
     disc_layout_ = controller_->getDiscLayout();
 
-    // Load local sidecar metadata if available (non-blocking)
-    try {
-        std::filesystem::path sidecar = mycds::MetadataStore::defaultSidecarPath(disc_layout_);
-        if (!mycds::MetadataStore::exists(sidecar) &&
-            disc_layout_.sourcePath.rfind("/dev/", 0) == 0) {
-            sidecar = physical_cd_cache_sidecar_path(disc_layout_);
-        }
-        if (mycds::MetadataStore::exists(sidecar)) {
-            const auto rec = mycds::MetadataStore::loadSidecar(sidecar);
-            mycds::MetadataMatcher::applyToLayout(disc_layout_, rec);
-            controller_->updateMetadata(disc_layout_.discMetadata, disc_layout_.trackMetadata);
-        }
-    } catch (...) {
-    }
+    // Load local cached metadata if available (non-blocking)
+    try_load_cached_metadata(disc_layout_, controller_.get());
 
     tracks_.clear();
     tracks_.reserve(disc_layout_.tracks.size());
@@ -243,19 +217,7 @@ void CdDisplayModel::open_source_async(const AsyncOpenRequest& request) {
             ctrl->openSource(std::move(src));
             mycds::DiscLayout layout = ctrl->getDiscLayout();
 
-            try {
-                std::filesystem::path sidecar = mycds::MetadataStore::defaultSidecarPath(layout);
-                if (!mycds::MetadataStore::exists(sidecar) &&
-                    layout.sourcePath.rfind("/dev/", 0) == 0) {
-                    sidecar = physical_cd_cache_sidecar_path(layout);
-                }
-                if (mycds::MetadataStore::exists(sidecar)) {
-                    const auto rec = mycds::MetadataStore::loadSidecar(sidecar);
-                    mycds::MetadataMatcher::applyToLayout(layout, rec);
-                    ctrl->updateMetadata(layout.discMetadata, layout.trackMetadata);
-                }
-            } catch (...) {
-            }
+            try_load_cached_metadata(layout, ctrl.get());
 
             ctrl->setVolume(vol);
             ctrl->setBalance(bal);
@@ -590,7 +552,7 @@ void CdDisplayModel::poll_async_cddb_lookup() {
             controller_->updateMetadata(disc_layout_.discMetadata, disc_layout_.trackMetadata);
         }
         try {
-            const auto save_path = resolve_gui_sidecar_save_path(disc_layout_);
+            const auto save_path = mycds::MetadataStore::defaultSidecarPath(disc_layout_);
             mycds::MetadataStore::saveSidecar(
                 save_path,
                 mycds::MetadataRecord{

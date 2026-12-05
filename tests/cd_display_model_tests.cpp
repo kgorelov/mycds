@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <thread>
@@ -476,9 +477,24 @@ TEST(CdDisplayModelTests, RealPlaybackControllerIntegrationWithCueImage) {
     fs::remove_all(temp_dir, ec);
     fs::create_directories(temp_dir, ec);
 
+    const fs::path cache_dir = temp_dir / "cache";
+    const char* prev_xdg = std::getenv("XDG_CACHE_HOME");
+    const std::optional<std::string> saved_xdg =
+        prev_xdg ? std::optional<std::string>(prev_xdg) : std::nullopt;
+    setenv("XDG_CACHE_HOME", cache_dir.c_str(), 1);
+    struct EnvRestore {
+        std::optional<std::string> prev;
+        ~EnvRestore() {
+            if (prev.has_value()) {
+                setenv("XDG_CACHE_HOME", prev->c_str(), 1);
+            } else {
+                unsetenv("XDG_CACHE_HOME");
+            }
+        }
+    } env_restore{saved_xdg};
+
     const fs::path bin_path = temp_dir / "test.bin";
     const fs::path cue_path = temp_dir / "test.cue";
-    const fs::path sidecar_path = temp_dir / "test.mycds.json";
 
     // 150 sectors = 2.0 seconds of 440 Hz sine wave (Track 1: 75 sectors, Track 2: 75 sectors)
     {
@@ -501,8 +517,11 @@ TEST(CdDisplayModelTests, RealPlaybackControllerIntegrationWithCueImage) {
                 << "    INDEX 01 00:01:00\n";
     }
 
-    // Write a sidecar file to verify non-blocking local sidecar loading overrides/enriches metadata
+    // Write a cached CDDB record in ~/.cache/mycds/cddb/<disc_id>.json
     {
+        auto src = mycds::open_image_source(cue_path.string());
+        const auto layout = src->getDiscLayout();
+        const fs::path cache_path = mycds::MetadataStore::defaultSidecarPath(layout);
         mycds::MetadataRecord rec;
         rec.disc.performer = "Sidecar Artist";
         rec.disc.title = "Sidecar Album";
@@ -510,7 +529,7 @@ TEST(CdDisplayModelTests, RealPlaybackControllerIntegrationWithCueImage) {
             {.trackNumber = 1, .title = "Sidecar One"},
             {.trackNumber = 2, .title = "Sidecar Two"},
         };
-        mycds::MetadataStore::saveSidecar(sidecar_path, rec);
+        mycds::MetadataStore::saveSidecar(cache_path, rec);
     }
 
     mycds::PlaybackControllerConfig cfg;
@@ -759,6 +778,22 @@ TEST(CdDisplayModelTests, CddbStatusLifecycleAndRetry) {
     fs::remove_all(temp_dir, ec);
     fs::create_directories(temp_dir, ec);
 
+    const fs::path cache_dir = temp_dir / "cache";
+    const char* prev_xdg = std::getenv("XDG_CACHE_HOME");
+    const std::optional<std::string> saved_xdg =
+        prev_xdg ? std::optional<std::string>(prev_xdg) : std::nullopt;
+    setenv("XDG_CACHE_HOME", cache_dir.c_str(), 1);
+    struct EnvRestore {
+        std::optional<std::string> prev;
+        ~EnvRestore() {
+            if (prev.has_value()) {
+                setenv("XDG_CACHE_HOME", prev->c_str(), 1);
+            } else {
+                unsetenv("XDG_CACHE_HOME");
+            }
+        }
+    } env_restore{saved_xdg};
+
     const fs::path bin_path = temp_dir / "disc.bin";
     const fs::path cue_path = temp_dir / "disc.cue";
     {
@@ -823,6 +858,27 @@ TEST(CdDisplayModelTests, CddbStatusLifecycleAndRetry) {
     model.eject_disc();
     EXPECT_EQ(model.cddb_status(), CddbStatus::Inactive);
     EXPECT_FALSE(model.is_cddb_active());
+
+    // Verify no .mycds.json was created next to the image, and cache file exists in cddb cache
+    EXPECT_FALSE(fs::exists(temp_dir / "disc.mycds.json"));
+    auto src = mycds::open_image_source(cue_path.string());
+    const fs::path expected_cache_path =
+        mycds::MetadataStore::defaultSidecarPath(src->getDiscLayout());
+    EXPECT_TRUE(fs::exists(expected_cache_path));
+    EXPECT_EQ(expected_cache_path.parent_path(), cache_dir / "mycds" / "cddb");
+
+    // Re-opening the same disc should load from cache without hitting the network transport
+    transport->should_fail.store(true);
+    const int calls_before_reopen = transport->call_count.load();
+    CdDisplayModel cached_model(cfg);
+    cached_model.set_cddb_transport(transport);
+    ASSERT_TRUE(cached_model.open_disc_source(mycds::open_image_source(cue_path.string()), &err)) << err;
+    EXPECT_EQ(cached_model.cddb_status(), CddbStatus::Inactive);
+    EXPECT_EQ(transport->call_count.load(), calls_before_reopen);
+    EXPECT_EQ(cached_model.artist_name(), "Test Artist");
+    EXPECT_EQ(cached_model.album_title(), "Test Album");
+    EXPECT_EQ(cached_model.track_display_title(0), "First Song");
+    EXPECT_EQ(cached_model.track_display_title(1), "Second Song");
 
     fs::remove_all(temp_dir, ec);
 }

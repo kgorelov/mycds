@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -421,20 +422,32 @@ void write_track_metadata_directives(std::ostringstream& out, const TrackMetadat
 
 std::filesystem::path MetadataStore::defaultSidecarPath(const DiscLayout& layout) {
     namespace fs = std::filesystem;
-    if (!layout.sourcePath.empty() && layout.sourcePath.rfind("/dev/", 0) != 0) {
-        const fs::path src(layout.sourcePath);
-        return src.parent_path() / (src.stem().string() + ".mycds.json");
-    }
 
-    std::string disc_id = layout.discMetadata.databaseDiscId;
-    if (disc_id.empty() && !layout.tracks.empty()) {
+    std::string disc_id;
+    if (!layout.tracks.empty()) {
         try {
             disc_id = calculate_cddb_disc_id(layout.discInfo, layout.tracks).discIdHex;
         } catch (...) {
-            disc_id = "unknown";
+            disc_id.clear();
         }
     }
-    return fs::current_path() / ("disc_" + disc_id + ".mycds.json");
+    if (disc_id.empty()) {
+        disc_id = layout.discMetadata.databaseDiscId;
+    }
+    if (disc_id.empty()) {
+        disc_id = "unknown";
+    }
+
+    fs::path cache_root;
+    if (const char* xdg_cache = std::getenv("XDG_CACHE_HOME"); xdg_cache && xdg_cache[0] != '\0') {
+        cache_root = fs::path(xdg_cache);
+    } else if (const char* home = std::getenv("HOME"); home && home[0] != '\0') {
+        cache_root = fs::path(home) / ".cache";
+    } else {
+        cache_root = fs::current_path() / ".cache";
+    }
+
+    return cache_root / "mycds" / "cddb" / (disc_id + ".json");
 }
 
 bool MetadataStore::exists(const std::filesystem::path& sidecar_path) {
