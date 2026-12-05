@@ -281,7 +281,10 @@ int main(int argc, char* argv[]) {
             if (ev.key.key == SDLK_F10 || ev.key.scancode == SDL_SCANCODE_F10) {
                 running = false;
             }
-            if (!display_model.is_eject_menu_open() && !ImGui::GetIO().WantTextInput &&
+            const bool ctrl_only =
+                (ev.key.mod & SDL_KMOD_CTRL) != 0 &&
+                (ev.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) == 0;
+            if (ctrl_only &&
                 (ev.key.key == SDLK_Q || ev.key.key == 'Q' || ev.key.scancode == SDL_SCANCODE_Q)) {
                 running = false;
             }
@@ -357,7 +360,7 @@ int main(int argc, char* argv[]) {
 
         // Keyboard controls
         if (ImGui::IsKeyPressed(ImGuiKey_F10) ||
-            (!display_model.is_eject_menu_open() && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Q))) {
+            (io.KeyCtrl && !io.KeyAlt && !io.KeySuper && ImGui::IsKeyPressed(ImGuiKey_Q))) {
             running = false;
         }
         if (display_model.is_eject_menu_open()) {
