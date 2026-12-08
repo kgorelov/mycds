@@ -1022,13 +1022,24 @@ int run_cdplayer_cli(
                 err << "Error: " << inspect_err << "\n";
                 return 1;
             }
-            if (!custom_sidecar_path.empty() && MetadataStore::exists(custom_sidecar_path)) {
+            if (!custom_sidecar_path.empty()) {
+                if (MetadataStore::exists(custom_sidecar_path)) {
+                    try {
+                        const auto rec = MetadataStore::loadSidecar(custom_sidecar_path);
+                        MetadataMatcher::applyToLayout(layout, rec);
+                    } catch (const std::exception& ex) {
+                        err << "Warning: Failed to load sidecar '" << custom_sidecar_path.string()
+                            << "': " << ex.what() << "\n";
+                    }
+                }
+            } else {
                 try {
-                    const auto rec = MetadataStore::loadSidecar(custom_sidecar_path);
-                    MetadataMatcher::applyToLayout(layout, rec);
-                } catch (const std::exception& ex) {
-                    err << "Warning: Failed to load sidecar '" << custom_sidecar_path.string()
-                        << "': " << ex.what() << "\n";
+                    const auto default_sidecar = MetadataStore::defaultSidecarPath(layout);
+                    if (MetadataStore::exists(default_sidecar)) {
+                        const auto rec = MetadataStore::loadSidecar(default_sidecar);
+                        MetadataMatcher::applyToLayout(layout, rec);
+                    }
+                } catch (...) {
                 }
             }
             if (inspect_only || compare_mode) {

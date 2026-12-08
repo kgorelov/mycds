@@ -1,6 +1,9 @@
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
+#include <optional>
+#include <string>
 #include <string_view>
 
 #include <SDL3/SDL.h>
@@ -19,8 +22,112 @@
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl3.h"
+#include "source/disc_source.hpp"
+
+namespace {
+
+void print_gui_usage(std::string_view prog) {
+    std::cout << "Usage: " << prog << " [options] [device_or_image]\n\n"
+              << "Options:\n"
+              << "  --device <path>         Open physical CD drive (e.g. /dev/sr0)\n"
+              << "  --image <path>          Open disc image (.cue or .toc)\n"
+              << "  --track, -t <num>       Jump to track number on startup\n"
+              << "  --seek, -s <time>       Seek to time (SS or MM:SS) within track (with -t) or from disc start\n"
+              << "  --audio-driver <name>   Preferred SDL3 audio driver (e.g. pipewire, alsa, dummy)\n"
+              << "  --stopped, --paused     Start in stopped state\n"
+              << "  --help, -h              Show this help message\n";
+}
+
+void persist_playback_state(const mycds::gui::CdDisplayModel& model) {
+    mycds::gui::PersistentUiState st =
+        mycds::gui::load_ui_state(mycds::gui::default_ui_state_path());
+    if (model.has_real_source()) {
+        st.last_source_path = model.source_path();
+        st.last_source_is_device = model.source_is_device();
+        st.last_track = std::max(1, model.current_track_number());
+        st.last_position_seconds = std::max(0.0, model.track_elapsed_seconds());
+    } else if (!model.has_disc()) {
+        st.last_source_path.clear();
+        st.last_source_is_device = false;
+        st.last_track = 1;
+        st.last_position_seconds = 0.0;
+    }
+    mycds::gui::save_ui_state(mycds::gui::default_ui_state_path(), st);
+}
+
+} // namespace
 
 int main(int argc, char* argv[]) {
+    std::optional<std::string> cli_source_path;
+    bool cli_source_is_device = false;
+    bool cli_source_type_explicit = false;
+    bool force_stopped = false;
+    std::string audio_driver;
+    std::optional<int> cli_track;
+    std::optional<double> cli_seek_seconds;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--help" || arg == "-h") {
+            print_gui_usage(argc > 0 && argv[0] ? argv[0] : "mycds");
+            return 0;
+        }
+        if (arg == "--stopped" || arg == "--paused") {
+            force_stopped = true;
+        } else if (arg == "--device" || arg == "--image") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: '" << arg << "' requires a path argument.\n";
+                return 1;
+            }
+            cli_source_is_device = (arg == "--device");
+            cli_source_type_explicit = true;
+            cli_source_path = argv[++i];
+        } else if (arg == "--track" || arg == "-t") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: '" << arg << "' requires a track number.\n";
+                return 1;
+            }
+            try {
+                std::size_t idx = 0;
+                const std::string val_str(argv[++i]);
+                const int trk = std::stoi(val_str, &idx);
+                if (idx != val_str.size() || trk < 1) {
+                    std::cerr << "Error: Invalid track number '" << val_str << "'.\n";
+                    return 1;
+                }
+                cli_track = trk;
+            } catch (...) {
+                std::cerr << "Error: Invalid track number.\n";
+                return 1;
+            }
+        } else if (arg == "--seek" || arg == "-s") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: '" << arg << "' requires a time argument.\n";
+                return 1;
+            }
+            const std::string_view val_sv(argv[++i]);
+            const auto parsed = mycds::gui::parse_seek_time_seconds(val_sv);
+            if (!parsed.has_value()) {
+                std::cerr << "Error: Invalid seek time '" << val_sv
+                          << "' (expected seconds or MM:SS).\n";
+                return 1;
+            }
+            cli_seek_seconds = *parsed;
+        } else if (arg == "--audio-driver") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: '--audio-driver' requires a driver name.\n";
+                return 1;
+            }
+            audio_driver = argv[++i];
+        } else if (!arg.empty() && arg[0] != '-') {
+            cli_source_path = std::string(arg);
+            cli_source_type_explicit = false;
+        } else {
+            std::cerr << "Error: Unknown argument '" << arg << "'.\n";
+            print_gui_usage(argc > 0 && argv[0] ? argv[0] : "mycds");
+            return 1;
+        }
+    }
 
     // Disable X11 compositor bypass by default (improves desktop integration on KDE KWin and X11 compositors)
     SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
@@ -102,21 +209,50 @@ int main(int argc, char* argv[]) {
         std::cerr << "Warning: Failed to initialize brushed metal texture\n";
     }
 
-    mycds::gui::CdDisplayModel display_model;
+    mycds::PlaybackControllerConfig controller_config;
+    controller_config.audioConfig.preferredDriver = audio_driver;
+
+    mycds::gui::CdDisplayModel display_model(controller_config);
+    display_model.clear_disc();
+
     const mycds::gui::AppSettings startup_settings =
         mycds::gui::load_app_settings(mycds::gui::default_settings_path());
     display_model.set_app_settings(startup_settings);
     const mycds::gui::PersistentUiState startup_ui_state =
         mycds::gui::load_ui_state(mycds::gui::default_ui_state_path());
     display_model.set_active_eject_screen(startup_ui_state.last_eject_screen);
-    if (!startup_settings.play_when_started) {
-        display_model.stop();
-    }
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view arg(argv[i]);
-        if (arg == "--stopped" || arg == "--paused") {
-            display_model.stop();
+
+    const bool should_play = startup_settings.play_when_started && !force_stopped;
+    if (cli_source_path.has_value()) {
+        const bool is_dev = cli_source_type_explicit
+            ? cli_source_is_device
+            : (cli_source_path->rfind("/dev/", 0) == 0);
+        display_model.open_source_async(mycds::gui::AsyncOpenRequest{
+            .path = *cli_source_path,
+            .is_device = is_dev,
+            .auto_play = should_play,
+            .initial_track = cli_track,
+            .initial_seek_seconds = cli_seek_seconds,
+            .seek_is_disc_global = !cli_track.has_value() && cli_seek_seconds.has_value(),
+        });
+    } else if (!startup_ui_state.last_source_path.empty()) {
+        std::optional<int> init_track = cli_track.has_value()
+            ? cli_track
+            : std::optional<int>(startup_ui_state.last_track);
+        std::optional<double> init_seek = cli_seek_seconds.has_value()
+            ? cli_seek_seconds
+            : std::optional<double>(startup_ui_state.last_position_seconds);
+        if (!cli_track.has_value() && cli_seek_seconds.has_value()) {
+            init_track.reset();
         }
+        display_model.open_source_async(mycds::gui::AsyncOpenRequest{
+            .path = startup_ui_state.last_source_path,
+            .is_device = startup_ui_state.last_source_is_device,
+            .auto_play = should_play,
+            .initial_track = init_track,
+            .initial_seek_seconds = init_seek,
+            .seek_is_disc_global = !cli_track.has_value() && cli_seek_seconds.has_value(),
+        });
     }
 
     bool running = true;
@@ -145,7 +281,10 @@ int main(int argc, char* argv[]) {
             if (ev.key.key == SDLK_F10 || ev.key.scancode == SDL_SCANCODE_F10) {
                 running = false;
             }
-            if (!display_model.is_eject_menu_open() && !ImGui::GetIO().WantTextInput &&
+            const bool ctrl_only =
+                (ev.key.mod & SDL_KMOD_CTRL) != 0 &&
+                (ev.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) == 0;
+            if (ctrl_only &&
                 (ev.key.key == SDLK_Q || ev.key.key == 'Q' || ev.key.scancode == SDL_SCANCODE_Q)) {
                 running = false;
             }
@@ -155,7 +294,9 @@ int main(int argc, char* argv[]) {
     while (running) {
         const Uint64 now_ticks = SDL_GetTicks();
         const bool user_recently_active = (now_ticks - last_user_activity_ticks < kInteractiveGracePeriodMs);
-        const bool is_active_playback = display_model.is_playing() || display_model.is_recording();
+        const bool is_active_playback = display_model.is_playing() ||
+                                        display_model.is_recording() ||
+                                        display_model.is_loading_disc();
 
         SDL_Event event;
         bool had_events = false;
@@ -219,7 +360,7 @@ int main(int argc, char* argv[]) {
 
         // Keyboard controls
         if (ImGui::IsKeyPressed(ImGuiKey_F10) ||
-            (!display_model.is_eject_menu_open() && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Q))) {
+            (io.KeyCtrl && !io.KeyAlt && !io.KeySuper && ImGui::IsKeyPressed(ImGuiKey_Q))) {
             running = false;
         }
         if (display_model.is_eject_menu_open()) {
@@ -243,19 +384,29 @@ int main(int argc, char* argv[]) {
                 display_model.open_eject_menu();
             }
             const double seek_dt = std::min(static_cast<double>(io.DeltaTime), 0.05);
-            if (ImGui::IsKeyDown(ImGuiKey_LeftArrow)) {
-                display_model.seek_backward(10.0 * seek_dt);
+            const bool fast_rew = ImGui::IsKeyDown(ImGuiKey_LeftBracket) ||
+                                  (io.KeyShift && ImGui::IsKeyDown(ImGuiKey_LeftArrow));
+            const bool fast_ff = ImGui::IsKeyDown(ImGuiKey_RightBracket) ||
+                                 (io.KeyShift && ImGui::IsKeyDown(ImGuiKey_RightArrow));
+            if (fast_rew) {
+                display_model.seek_backward(60.0 * seek_dt);
+            } else if (ImGui::IsKeyDown(ImGuiKey_LeftArrow)) {
+                display_model.seek_backward(20.0 * seek_dt);
             }
-            if (ImGui::IsKeyDown(ImGuiKey_RightArrow)) {
-                display_model.seek_forward(10.0 * seek_dt);
+            if (fast_ff) {
+                display_model.seek_forward(60.0 * seek_dt);
+            } else if (ImGui::IsKeyDown(ImGuiKey_RightArrow)) {
+                display_model.seek_forward(20.0 * seek_dt);
             }
-            const bool vol_up = ImGui::IsKeyDown(ImGuiKey_UpArrow);
-            const bool vol_down = ImGui::IsKeyDown(ImGuiKey_DownArrow);
+            const bool vol_up = ImGui::IsKeyDown(ImGuiKey_Equal) || ImGui::IsKeyDown(ImGuiKey_KeypadAdd);
+            const bool vol_down = ImGui::IsKeyDown(ImGuiKey_Minus) || ImGui::IsKeyDown(ImGuiKey_KeypadSubtract);
             static double vol_hold_seconds = 0.0;
             if (vol_up != vol_down) {
                 const bool initial_press =
-                    (vol_up && ImGui::IsKeyPressed(ImGuiKey_UpArrow, false)) ||
-                    (vol_down && ImGui::IsKeyPressed(ImGuiKey_DownArrow, false));
+                    (vol_up && (ImGui::IsKeyPressed(ImGuiKey_Equal, false) ||
+                                ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false))) ||
+                    (vol_down && (ImGui::IsKeyPressed(ImGuiKey_Minus, false) ||
+                                  ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false)));
                 vol_hold_seconds += seek_dt;
                 const double accel = std::min(1.0, vol_hold_seconds / 0.9);
                 const double rate = 0.15 + 1.35 * accel * accel;
@@ -271,17 +422,16 @@ int main(int argc, char* argv[]) {
             if (ImGui::IsKeyPressed(ImGuiKey_R)) {
                 display_model.toggle_repeat();
             }
-            if (ImGui::IsKeyPressed(ImGuiKey_N) || ImGui::IsKeyPressed(ImGuiKey_PageDown)) {
+            if (ImGui::IsKeyPressed(ImGuiKey_N) || ImGui::IsKeyPressed(ImGuiKey_PageDown) ||
+                ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
                 display_model.next_track();
             }
-            if (ImGui::IsKeyPressed(ImGuiKey_P) || ImGui::IsKeyPressed(ImGuiKey_PageUp)) {
+            if (ImGui::IsKeyPressed(ImGuiKey_P) || ImGui::IsKeyPressed(ImGuiKey_PageUp) ||
+                ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
                 display_model.prev_track();
             }
             if (ImGui::IsKeyPressed(ImGuiKey_C)) {
                 display_model.toggle_connectivity();
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_D)) {
-                display_model.start_recording();
             }
 
             // Direct track selection (1-9 for tracks 1-9, 0 for track 10)
@@ -319,6 +469,13 @@ int main(int argc, char* argv[]) {
 
         // Update simulation time
         display_model.update(static_cast<double>(io.DeltaTime));
+
+        // Periodically persist active disc/track/position (every 5s)
+        static Uint64 last_persist_ticks = SDL_GetTicks();
+        if (now_ticks - last_persist_ticks >= 5000) {
+            last_persist_ticks = now_ticks;
+            persist_playback_state(display_model);
+        }
 
         // Display root window
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -416,6 +573,8 @@ int main(int argc, char* argv[]) {
     }
 
     // Cleanup
+    persist_playback_state(display_model);
+    display_model.eject_disc();
     mycds::gui::GetBrushedMetal().Shutdown();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplSDL3_Shutdown();

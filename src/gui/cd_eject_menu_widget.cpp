@@ -61,49 +61,6 @@ void DrawCornerScrews(ImDrawList* draw_list, const ImVec2& min_pos, const ImVec2
     DrawChassisScrew(draw_list, ImVec2(max_pos.x - 10.0f, max_pos.y - 10.0f));
 }
 
-void LoadDiscSourceIntoModel(const mycds::DiscSource& source, CdDisplayModel& model) {
-    const auto raw_tracks = source.getTracks();
-    const auto disc_meta = source.getDiscMetadata();
-    const auto track_meta = source.getTrackMetadata();
-
-    std::vector<TrackInfo> gui_tracks;
-    gui_tracks.reserve(raw_tracks.size());
-
-    for (const auto& trk : raw_tracks) {
-        const std::int64_t sectors = std::max<std::int64_t>(0, trk.endLba - trk.startLba);
-        const int duration_sec = static_cast<int>(sectors / mycds::AudioFormat::kSectorsPerSecond);
-
-        std::string title;
-        for (const auto& tm : track_meta) {
-            if (tm.trackNumber == trk.number && !tm.title.empty()) {
-                title = tm.title;
-                break;
-            }
-        }
-        if (title.empty()) {
-            title = (trk.type == mycds::TrackType::Data)
-                ? ("Track " + std::to_string(trk.number) + " [Data]")
-                : ("Track " + std::to_string(trk.number));
-        }
-
-        gui_tracks.push_back(TrackInfo{trk.number, duration_sec, std::move(title)});
-    }
-
-    if (gui_tracks.empty()) {
-        return;
-    }
-
-    std::string artist = !disc_meta.performer.empty() ? disc_meta.performer : "Unknown Artist";
-    std::string album = disc_meta.title;
-    if (album.empty()) {
-        const std::filesystem::path src_path(source.getSourcePath());
-        album = src_path.has_stem() ? src_path.stem().string() : source.getSourceKind();
-    }
-
-    model.load_disc(artist, album, gui_tracks);
-    model.set_has_cddb_data(!disc_meta.empty());
-}
-
 std::string FormatDurationMmSs(int total_seconds) {
     const int mins = std::max(0, total_seconds) / 60;
     const int secs = std::max(0, total_seconds) % 60;
@@ -249,15 +206,14 @@ void RenderCdLoadScreen(CdDisplayModel& model) {
     auto load_drive = [&](const mycds::CdDriveInfo& drv) {
         GetPersistentUiState().last_cd_rom = drv.devicePath;
         SavePersistentUiState();
-        try {
-            mycds::PhysicalCdSource source(drv.devicePath);
-            LoadDiscSourceIntoModel(source, model);
-            state.status_message.clear();
-            state.status_is_error = false;
-        } catch (const std::exception& ex) {
-            state.status_message = std::string("Failed to load CD: ") + ex.what();
-            state.status_is_error = true;
-        }
+        state.status_message.clear();
+        state.status_is_error = false;
+        model.open_source_async(AsyncOpenRequest{
+            .path = drv.devicePath,
+            .is_device = true,
+            .auto_play = model.app_settings().auto_play_on_disc_load,
+        });
+        model.close_eject_menu();
     };
 
     if (!state.initialized) {
@@ -444,7 +400,7 @@ void RenderCdLoadScreen(CdDisplayModel& model) {
         const auto& drv = state.drives[static_cast<std::size_t>(state.selected_index)];
         GetPersistentUiState().last_cd_rom = drv.devicePath;
         SavePersistentUiState();
-        model.stop();
+        model.eject_disc();
         if (mycds::eject_cd_drive(drv.devicePath)) {
             state.status_message = "Ejected tray: " + drv.devicePath;
             state.status_is_error = false;
@@ -648,9 +604,9 @@ void DrawNavButtonIcon(ImDrawList* draw_list, const ImVec2& center, NavButtonIco
     }
 }
 
-bool RenderHardwareIconButton(const char* str_id, const ImVec2& pos, const ImVec2& size,
-                              NavButtonIcon icon, const char* tooltip,
-                              bool is_active = false, bool enabled = true) {
+bool RenderHardwareNavButton(const char* str_id, const ImVec2& pos, const ImVec2& size,
+                             NavButtonIcon icon, const char* label, const char* tooltip,
+                             bool is_active = false, bool enabled = true) {
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
 
     ImGui::SetCursorScreenPos(pos);
@@ -667,24 +623,48 @@ bool RenderHardwareIconButton(const char* str_id, const ImVec2& pos, const ImVec
     const ImVec2 b_max(pos.x + size.x + offset.x, pos.y + size.y + offset.y);
     DrawButtonBrushedFace(draw_list, b_min, b_max, hovered, pressed);
 
+    const bool has_label = (label != nullptr && label[0] != '\0');
     if (is_active) {
-        const ImVec2 bar_min(b_min.x + 4.0f, b_min.y + 7.0f);
-        const ImVec2 bar_max(b_min.x + 7.5f, b_max.y - 7.0f);
-        DrawDiffusedRect(draw_list, bar_min, bar_max, 1.2f, kColCyanGlowCore, true);
+        const ImVec2 bar_min(b_min.x + (has_label ? 6.0f : 4.0f),
+                             b_min.y + (has_label ? 8.0f : 7.0f));
+        const ImVec2 bar_max(b_min.x + (has_label ? 10.0f : 7.5f),
+                             b_max.y - (has_label ? 8.0f : 7.0f));
+        DrawDiffusedRect(draw_list, bar_min, bar_max, has_label ? 1.5f : 1.2f,
+                         kColCyanGlowCore, true);
     }
 
-    const ImU32 icon_col = !enabled
+    const ImU32 col = !enabled
         ? IM_COL32(90, 96, 106, 160)
         : ((is_active || pressed)
             ? kColCyanGlowCore
             : (hovered ? kColCyanBright : IM_COL32(110, 210, 235, 235)));
-    const ImVec2 center((b_min.x + b_max.x) * 0.5f, (b_min.y + b_max.y) * 0.5f);
-    DrawNavButtonIcon(draw_list, center, icon, icon_col, enabled && (is_active || hovered || pressed));
+    const bool is_bright = enabled && (is_active || hovered || pressed);
+    const float mid_y = (b_min.y + b_max.y) * 0.5f;
+
+    if (has_label) {
+        const ImVec2 icon_center(b_min.x + 28.0f, mid_y);
+        DrawNavButtonIcon(draw_list, icon_center, icon, col, is_bright);
+
+        constexpr float kBtnFontSize = 18.0f;
+        ImFont* font = ImGui::GetFont();
+        const ImVec2 text_size = font->CalcTextSizeA(kBtnFontSize, 10000.0f, 0.0f, label);
+        const ImVec2 text_pos(b_min.x + 48.0f, mid_y - text_size.y * 0.5f);
+        DrawHardwareButtonLabel(draw_list, label, text_pos, col, is_active, is_bright, kBtnFontSize);
+    } else {
+        const ImVec2 center((b_min.x + b_max.x) * 0.5f, mid_y);
+        DrawNavButtonIcon(draw_list, center, icon, col, is_bright);
+    }
 
     if (tooltip && ImGui::IsItemHovered()) {
         ImGui::SetTooltip("%s", tooltip);
     }
     return enabled && ImGui::IsItemClicked(ImGuiMouseButton_Left);
+}
+
+bool RenderHardwareIconButton(const char* str_id, const ImVec2& pos, const ImVec2& size,
+                              NavButtonIcon icon, const char* tooltip,
+                              bool is_active = false, bool enabled = true) {
+    return RenderHardwareNavButton(str_id, pos, size, icon, nullptr, tooltip, is_active, enabled);
 }
 
 void DrawBrowserEntryIcon(ImDrawList* draw_list, const ImVec2& center,
@@ -780,13 +760,13 @@ void RenderImageFileScreen(CdDisplayModel& model, bool just_entered) {
     }
 
     auto try_load_selected = [&](const std::filesystem::path& file_path) {
-        try {
-            mycds::ImageSource source(file_path);
-            LoadDiscSourceIntoModel(source, model);
-            browser.clear_error_message();
-        } catch (const std::exception& ex) {
-            browser.set_error_message(std::string("Failed to load image: ") + ex.what());
-        }
+        browser.clear_error_message();
+        model.open_source_async(AsyncOpenRequest{
+            .path = file_path.string(),
+            .is_device = false,
+            .auto_play = model.app_settings().auto_play_on_disc_load,
+        });
+        model.close_eject_menu();
     };
 
     const bool has_parent = browser.current_dir().has_parent_path() &&
@@ -1393,16 +1373,53 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
     constexpr float kMinHorizontalSplitWidth = 680.0f;
     const bool use_vertical_layout = (avail_w < kMinHorizontalSplitWidth);
 
-    const float total_body_h = std::max(use_vertical_layout ? 210.0f : 140.0f,
-                                        ImGui::GetContentRegionAvail().y - 54.0f);
-    const float list_gap_y = ImGui::GetStyle().ItemSpacing.y;
-    const float albums_h = use_vertical_layout
-        ? std::max(100.0f, (total_body_h - list_gap_y) * 0.45f)
+    constexpr float kMinCardW = 220.0f;
+    constexpr float kCardGap = 14.0f;
+    constexpr float kGridPadX = 10.0f;
+    constexpr float kGridTopPad = 2.0f;
+
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float line_h = ImGui::GetTextLineHeight();
+    float min_album_row_h = 2.0f * style.WindowPadding.y + line_h;
+    if (is_cover_view) {
+        const float est_grid_w = std::max(
+            kMinCardW, avail_w - 2.0f * style.WindowPadding.x - 2.0f * kGridPadX);
+        const int est_cols = std::max(
+            1, static_cast<int>((est_grid_w + kCardGap) / (kMinCardW + kCardGap)));
+        const float est_card_w = std::floor(
+            (est_grid_w - static_cast<float>(est_cols - 1) * kCardGap) /
+            static_cast<float>(est_cols));
+        const float est_case_size = std::min(est_card_w, 220.0f);
+        const float est_meta_h = (line_h + 2.0f) * 3.0f + 2.0f;
+        const float est_card_h = est_case_size + 5.0f + est_meta_h;
+        min_album_row_h = 2.0f * style.WindowPadding.y + kGridTopPad + est_card_h;
+    }
+
+    const float avail_body_h = ImGui::GetContentRegionAvail().y - 54.0f;
+    const float list_gap_y = style.ItemSpacing.y;
+    constexpr float kVerticalTrackListLines = 12.0f;
+    const float vertical_tracks_h =
+        2.0f * style.WindowPadding.y + kVerticalTrackListLines * (line_h + list_gap_y);
+    const float split_albums_h = avail_body_h - list_gap_y - vertical_tracks_h;
+    const bool show_track_list = !use_vertical_layout || (split_albums_h >= min_album_row_h);
+
+    const float total_body_h = std::max(
+        (use_vertical_layout && show_track_list) ? 210.0f : 140.0f,
+        avail_body_h);
+    const float tracks_h = (use_vertical_layout && show_track_list)
+        ? vertical_tracks_h
         : total_body_h;
-    const float tracks_h = use_vertical_layout
-        ? std::max(100.0f, total_body_h - list_gap_y - albums_h)
+    const float albums_h = (use_vertical_layout && show_track_list)
+        ? std::max(min_album_row_h, total_body_h - list_gap_y - tracks_h)
         : total_body_h;
-    const float albums_w = use_vertical_layout ? 0.0f : std::max(260.0f, avail_w * 0.54f);
+    const float max_horiz_tracks_w =
+        ImGui::CalcTextSize("00. A Sensible Length Track Title Here  (00:00)").x +
+        2.0f * style.WindowPadding.x + style.ScrollbarSize;
+    const float default_horiz_albums_w = std::max(260.0f, avail_w * 0.54f);
+    const float tracks_w = use_vertical_layout
+        ? 0.0f
+        : std::min(max_horiz_tracks_w, std::max(200.0f, avail_w - item_gap_x - default_horiz_albums_w));
+    const float albums_w = use_vertical_layout ? 0.0f : (avail_w - item_gap_x - tracks_w);
 
     // Matching albums list or cover grid
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.08f, 0.90f));
@@ -1412,10 +1429,6 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
         if (matches.empty()) {
             ImGui::TextDisabled("No albums match your search/filter criteria.");
         } else if (is_cover_view) {
-            constexpr float kMinCardW = 220.0f;
-            constexpr float kCardGap = 14.0f;
-            constexpr float kGridPadX = 10.0f;
-            constexpr float kGridTopPad = 2.0f;
             const float avail_grid_w = std::max(kMinCardW, ImGui::GetContentRegionAvail().x - 2.0f * kGridPadX);
             const int cover_cols = std::max(
                 1,
@@ -1425,7 +1438,6 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
                 (avail_grid_w - static_cast<float>(cover_cols - 1) * kCardGap) / static_cast<float>(cover_cols)
             );
             const float case_size = std::min(card_w, 220.0f);
-            const float line_h = ImGui::GetTextLineHeight();
             const float meta_h = (line_h + 2.0f) * 3.0f + 2.0f;
             const float card_h = case_size + 5.0f + meta_h;
 
@@ -1558,59 +1570,60 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
     }
     ImGui::EndChild();
 
-    if (!use_vertical_layout) {
-        ImGui::SameLine();
-    }
-
-    // Selected album track preview (side-by-side when wide, underneath when narrow)
     const LibraryEntry* selected_entry = (!matches.empty() && library.selected_index() < matches.size())
         ? matches[library.selected_index()]
         : nullptr;
 
-    ImGui::BeginChild("##LibTrackPreview", ImVec2(0.0f, tracks_h), true);
-    {
-        if (!selected_entry) {
-            ImGui::TextDisabled("Select an album to preview tracks.");
-        } else {
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            const ImU32 title_col = IM_COL32(0, 230, 255, 255);
-            const ImU32 sub_col = IM_COL32(204, 214, 230, 255);
-            const ImU32 text_col = ImGui::GetColorU32(ImGuiCol_Text);
-            const float line_h = ImGui::GetTextLineHeight();
+    if (show_track_list) {
+        if (!use_vertical_layout) {
+            ImGui::SameLine();
+        }
 
-            {
-                const ImVec2 line_pos = ImGui::GetCursorScreenPos();
-                ImVec2 text_pos = line_pos;
-                DrawHighlightedText(dl, text_pos, selected_entry->album, query_lower, title_col, kMatchGreenCol);
-                ImGui::Dummy(ImVec2(std::max(1.0f, text_pos.x - line_pos.x), line_h));
-            }
-            {
-                const ImVec2 line_pos = ImGui::GetCursorScreenPos();
-                ImVec2 text_pos = line_pos;
-                DrawHighlightedText(dl, text_pos, selected_entry->artist, query_lower, sub_col, kMatchGreenCol);
-                char info_buf[96];
-                std::snprintf(info_buf, sizeof(info_buf), " (%d)  |  Added: %s",
-                              selected_entry->year, selected_entry->addedDate.c_str());
-                DrawHighlightedText(dl, text_pos, info_buf, "", sub_col, kMatchGreenCol);
-                ImGui::Dummy(ImVec2(std::max(1.0f, text_pos.x - line_pos.x), line_h));
-            }
+        // Selected album track preview (side-by-side when wide, underneath when narrow)
+        ImGui::BeginChild("##LibTrackPreview", ImVec2(tracks_w, tracks_h), true);
+        {
+            if (!selected_entry) {
+                ImGui::TextDisabled("Select an album to preview tracks.");
+            } else {
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const ImU32 title_col = IM_COL32(0, 230, 255, 255);
+                const ImU32 sub_col = IM_COL32(204, 214, 230, 255);
+                const ImU32 text_col = ImGui::GetColorU32(ImGuiCol_Text);
 
-            ImGui::Separator();
-            ImGui::Spacing();
-            for (const auto& trk : selected_entry->tracks) {
-                const ImVec2 line_pos = ImGui::GetCursorScreenPos();
-                ImVec2 text_pos = line_pos;
-                char prefix_buf[16];
-                std::snprintf(prefix_buf, sizeof(prefix_buf), "%02d. ", trk.number);
-                const std::string dur = "  (" + FormatDurationMmSs(trk.duration_seconds) + ")";
-                DrawHighlightedText(dl, text_pos, prefix_buf, "", text_col, kMatchGreenCol);
-                DrawHighlightedText(dl, text_pos, trk.title, query_lower, text_col, kMatchGreenCol);
-                DrawHighlightedText(dl, text_pos, dur, "", text_col, kMatchGreenCol);
-                ImGui::Dummy(ImVec2(std::max(1.0f, text_pos.x - line_pos.x), line_h));
+                {
+                    const ImVec2 line_pos = ImGui::GetCursorScreenPos();
+                    ImVec2 text_pos = line_pos;
+                    DrawHighlightedText(dl, text_pos, selected_entry->album, query_lower, title_col, kMatchGreenCol);
+                    ImGui::Dummy(ImVec2(std::max(1.0f, text_pos.x - line_pos.x), line_h));
+                }
+                {
+                    const ImVec2 line_pos = ImGui::GetCursorScreenPos();
+                    ImVec2 text_pos = line_pos;
+                    DrawHighlightedText(dl, text_pos, selected_entry->artist, query_lower, sub_col, kMatchGreenCol);
+                    char info_buf[96];
+                    std::snprintf(info_buf, sizeof(info_buf), " (%d)  |  Added: %s",
+                                  selected_entry->year, selected_entry->addedDate.c_str());
+                    DrawHighlightedText(dl, text_pos, info_buf, "", sub_col, kMatchGreenCol);
+                    ImGui::Dummy(ImVec2(std::max(1.0f, text_pos.x - line_pos.x), line_h));
+                }
+
+                ImGui::Separator();
+                ImGui::Spacing();
+                for (const auto& trk : selected_entry->tracks) {
+                    const ImVec2 line_pos = ImGui::GetCursorScreenPos();
+                    ImVec2 text_pos = line_pos;
+                    char prefix_buf[16];
+                    std::snprintf(prefix_buf, sizeof(prefix_buf), "%02d. ", trk.number);
+                    const std::string dur = "  (" + FormatDurationMmSs(trk.duration_seconds) + ")";
+                    DrawHighlightedText(dl, text_pos, prefix_buf, "", text_col, kMatchGreenCol);
+                    DrawHighlightedText(dl, text_pos, trk.title, query_lower, text_col, kMatchGreenCol);
+                    DrawHighlightedText(dl, text_pos, dur, "", text_col, kMatchGreenCol);
+                    ImGui::Dummy(ImVec2(std::max(1.0f, text_pos.x - line_pos.x), line_h));
+                }
             }
         }
+        ImGui::EndChild();
     }
-    ImGui::EndChild();
     ImGui::PopStyleColor();
 
     ImGui::Spacing();
@@ -1847,19 +1860,12 @@ void RenderDiskInfoScreen(CdDisplayModel& model) {
     ImGui::PopFont();
 }
 
-void RenderSettingsScreen(CdDisplayModel& model) {
-    static std::string status_msg;
-
-    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
-    ImGui::BeginChild("##SettingsScroll", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_NoBackground);
-    {
+void RenderPlaybackSettingsTab(AppSettings& settings, bool& changed) {
+    ImGui::Spacing();
     ImGui::TextColored(ImVec4(0.78f, 0.82f, 0.88f, 1.0f),
                        "Configure startup and disc-loading playback behavior:");
     ImGui::Spacing();
     ImGui::Spacing();
-
-    AppSettings settings = model.app_settings();
-    bool changed = false;
 
     if (ImGui::Checkbox("Play when started", &settings.play_when_started)) {
         changed = true;
@@ -1872,9 +1878,10 @@ void RenderSettingsScreen(CdDisplayModel& model) {
     }
     ImGui::TextDisabled("    Automatically start playing after loading a CD, image file, or library album.");
     ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
+}
 
+void RenderInterfaceSettingsTab(AppSettings& settings, bool& changed) {
+    ImGui::Spacing();
     ImGui::TextColored(ImVec4(0.78f, 0.82f, 0.88f, 1.0f),
                        "Layout & Optional Widgets:");
     ImGui::Spacing();
@@ -1941,21 +1948,73 @@ void RenderSettingsScreen(CdDisplayModel& model) {
     }
     ImGui::TextDisabled("    Default display mode (List or Covers) for the CD Library.");
     ImGui::Spacing();
+}
 
-    if (changed) {
-        model.set_app_settings(settings);
-        const auto cfg_path = default_settings_path();
-        if (save_app_settings(cfg_path, settings)) {
-            status_msg = "Settings saved to " + cfg_path.string();
-        } else {
-            status_msg = "Settings updated in memory (could not write " + cfg_path.string() + ").";
+void RenderSettingsScreen(CdDisplayModel& model) {
+    static std::string status_msg;
+    static int active_tab = 0;
+
+    struct SettingsTab {
+        const char* label;
+        void (*render)(AppSettings&, bool&);
+    };
+    constexpr SettingsTab kTabs[] = {
+        {"Playback", RenderPlaybackSettingsTab},
+        {"Interface", RenderInterfaceSettingsTab},
+    };
+    constexpr int kNumTabs = static_cast<int>(sizeof(kTabs) / sizeof(kTabs[0]));
+
+    int requested_tab = -1;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.KeyCtrl && !io.KeyAlt && !io.KeySuper) {
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)) {
+            requested_tab = (active_tab + kNumTabs - 1) % kNumTabs;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) {
+            requested_tab = (active_tab + 1) % kNumTabs;
         }
     }
 
-    if (!status_msg.empty()) {
-        ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.25f, 0.90f, 0.45f, 1.0f), "%s", status_msg.c_str());
-    }
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
+    ImGui::BeginChild("##SettingsScroll", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_NoBackground);
+    {
+        AppSettings settings = model.app_settings();
+        bool changed = false;
+
+        ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.11f, 0.13f, 0.17f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(0.16f, 0.30f, 0.38f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_TabSelected, ImVec4(0.12f, 0.42f, 0.52f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_TabDimmed, ImVec4(0.09f, 0.11f, 0.14f, 0.90f));
+        ImGui::PushStyleColor(ImGuiCol_TabDimmedSelected, ImVec4(0.12f, 0.32f, 0.40f, 0.95f));
+
+        if (ImGui::BeginTabBar("##SettingsTabs", ImGuiTabBarFlags_None)) {
+            for (int i = 0; i < kNumTabs; ++i) {
+                const ImGuiTabItemFlags flags =
+                    (requested_tab == i) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+                if (ImGui::BeginTabItem(kTabs[i].label, nullptr, flags)) {
+                    active_tab = i;
+                    kTabs[i].render(settings, changed);
+                    ImGui::EndTabItem();
+                }
+            }
+            ImGui::EndTabBar();
+        }
+
+        ImGui::PopStyleColor(5);
+
+        if (changed) {
+            model.set_app_settings(settings);
+            const auto cfg_path = default_settings_path();
+            if (save_app_settings(cfg_path, settings)) {
+                status_msg = "Settings saved to " + cfg_path.string();
+            } else {
+                status_msg = "Settings updated in memory (could not write " + cfg_path.string() + ").";
+            }
+        }
+
+        if (!status_msg.empty()) {
+            ImGui::Spacing();
+            ImGui::TextColored(ImVec4(0.25f, 0.90f, 0.45f, 1.0f), "%s", status_msg.c_str());
+        }
     }
     ImGui::EndChild();
     ImGui::PopFont();
@@ -2112,14 +2171,14 @@ void RenderEjectMenu(CdDisplayModel& model, const ImVec2& size) {
 
     for (const auto& item : kNavItems) {
         const bool is_active = (model.active_eject_screen() == item.screen);
-        const bool clicked = compact_sidebar
-            ? RenderHardwareIconButton(item.id, ImVec2(sidebar_min.x + inner_pad_x, btn_y),
-                                       ImVec2(btn_width, kBtnHeight),
-                                       nav_icon_for_screen(item.screen), item.label, is_active)
-            : RenderHardwareTextButton(item.id, item.label,
-                                       ImVec2(sidebar_min.x + inner_pad_x, btn_y),
-                                       ImVec2(btn_width, kBtnHeight),
-                                       is_active);
+        const bool clicked = RenderHardwareNavButton(
+            item.id,
+            ImVec2(sidebar_min.x + inner_pad_x, btn_y),
+            ImVec2(btn_width, kBtnHeight),
+            nav_icon_for_screen(item.screen),
+            compact_sidebar ? nullptr : item.label,
+            compact_sidebar ? item.label : nullptr,
+            is_active);
         if (clicked) {
             switch_screen(item.screen);
         }
@@ -2140,19 +2199,15 @@ void RenderEjectMenu(CdDisplayModel& model, const ImVec2& size) {
         IM_COL32(75, 80, 90, 140), 1.0f
     );
 
-    const bool back_clicked = compact_sidebar
-        ? RenderHardwareIconButton("##NavBack", ImVec2(sidebar_min.x + inner_pad_x, back_y),
-                                   ImVec2(btn_width, kBtnHeight), NavButtonIcon::Back,
-                                   "Back (ESC)")
-        : RenderHardwareTextButton("##NavBack", "Back",
-                                   ImVec2(sidebar_min.x + inner_pad_x, back_y),
-                                   ImVec2(btn_width, kBtnHeight),
-                                   false);
+    const bool back_clicked = RenderHardwareNavButton(
+        "##NavBack",
+        ImVec2(sidebar_min.x + inner_pad_x, back_y),
+        ImVec2(btn_width, kBtnHeight),
+        NavButtonIcon::Back,
+        compact_sidebar ? nullptr : "Back",
+        compact_sidebar ? "Back (ESC)" : "Return to CD Player (ESC)");
     if (back_clicked) {
         model.close_eject_menu();
-    }
-    if (!compact_sidebar && ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Return to CD Player (ESC)");
     }
 
     // -------------------------------------------------------------------------

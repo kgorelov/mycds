@@ -1,8 +1,20 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
+
+#include "domain/disc_info.hpp"
+#include "playback/playback_controller.hpp"
+
+namespace mycds {
+class CddbHttpTransport;
+}
 
 namespace mycds::gui {
 
@@ -15,6 +27,13 @@ enum class RepeatMode {
 enum class ConnectivityStatus {
     Connected,
     Disconnected
+};
+
+enum class CddbStatus {
+    Inactive,
+    Querying,
+    Succeeded,
+    Failed
 };
 
 enum class EjectMenuScreen {
@@ -65,9 +84,40 @@ struct AppSettings {
     LibraryViewMode library_view{LibraryViewMode::List};
 };
 
+struct AsyncOpenRequest {
+    std::string path{};
+    bool is_device{false};
+    bool auto_play{true};
+    std::optional<int> initial_track{};
+    std::optional<double> initial_seek_seconds{};
+    bool seek_is_disc_global{false};
+};
+
 class CdDisplayModel {
 public:
     CdDisplayModel();
+    explicit CdDisplayModel(mycds::PlaybackControllerConfig controller_config);
+    ~CdDisplayModel();
+
+    CdDisplayModel(const CdDisplayModel&) = delete;
+    CdDisplayModel& operator=(const CdDisplayModel&) = delete;
+
+    void set_playback_controller_config(const mycds::PlaybackControllerConfig& config);
+
+    bool open_disc_source(
+        std::unique_ptr<mycds::DiscSource> source,
+        std::string* out_error = nullptr);
+    void open_source_async(const AsyncOpenRequest& request);
+    void eject_disc() noexcept;
+    void clear_disc() noexcept;
+
+    [[nodiscard]] bool has_disc() const noexcept;
+    [[nodiscard]] bool has_real_source() const noexcept;
+    [[nodiscard]] bool is_loading_disc() const noexcept;
+    [[nodiscard]] const std::string& loading_source_path() const noexcept;
+    [[nodiscard]] const std::string& playback_error() const noexcept;
+    [[nodiscard]] const std::string& source_path() const noexcept;
+    [[nodiscard]] bool source_is_device() const noexcept;
 
     void update(double delta_time_seconds);
 
@@ -78,6 +128,9 @@ public:
 
     void seek_forward(double seconds);
     void seek_backward(double seconds);
+    void seek_to_track_fraction(double fraction);
+    void seek_to_track_and_seconds(int track_number, double seconds);
+    void seek_to_disc_seconds(double seconds);
 
     void start_recording();
     void stop_recording();
@@ -90,6 +143,7 @@ public:
     void next_track();
     void prev_track();
     void jump_to_track(int track_number);
+    void play_track(int track_number);
 
     void set_volume(double vol);
     [[nodiscard]] double volume() const;
@@ -140,6 +194,9 @@ public:
     [[nodiscard]] double uptime_seconds() const;
     [[nodiscard]] bool is_cloud_active() const;
     [[nodiscard]] bool is_cddb_active() const;
+    [[nodiscard]] CddbStatus cddb_status() const;
+    void retry_cddb_lookup();
+    void set_cddb_transport(std::shared_ptr<mycds::CddbHttpTransport> transport);
 
     [[nodiscard]] VolumeLevels volume_levels() const;
     [[nodiscard]] double left_level() const;
@@ -169,6 +226,47 @@ private:
     VolumeLevels volume_levels_{};
     double left_peak_timer_{0.0};
     double right_peak_timer_{0.0};
+
+    mycds::PlaybackControllerConfig controller_config_{};
+    std::unique_ptr<mycds::PlaybackController> controller_{};
+    mycds::DiscLayout disc_layout_{};
+    bool has_real_source_{false};
+    std::string playback_error_{};
+
+    // Coalesced seeking state for smooth arrow-key / long-press scrubbing
+    bool pending_seek_active_{false};
+    bool pending_seek_was_playing_{false};
+    std::int64_t pending_seek_lba_{0};
+    int pending_seek_idle_frames_{0};
+
+    // Asynchronous CDDB lookup state
+    struct AsyncCddbResult;
+    CddbStatus cddb_status_{CddbStatus::Inactive};
+    std::shared_ptr<mycds::CddbHttpTransport> cddb_transport_{};
+    std::mutex cddb_mutex_{};
+    std::thread cddb_thread_{};
+    std::atomic<std::uint64_t> cddb_generation_{0};
+    std::unique_ptr<AsyncCddbResult> cddb_result_{};
+
+    // Asynchronous source open state
+    struct AsyncOpenResult;
+    bool loading_disc_{false};
+    std::string loading_source_path_{};
+    std::mutex open_mutex_{};
+    std::thread open_thread_{};
+    std::atomic<std::uint64_t> open_generation_{0};
+    std::unique_ptr<AsyncOpenResult> open_result_{};
+
+    void apply_layout_metadata();
+    void start_async_cddb_lookup();
+    void cancel_async_cddb_lookup() noexcept;
+    void poll_async_cddb_lookup();
+    void cancel_async_open() noexcept;
+    void poll_async_open();
+    void update_vu_ballistics(double target_left, double target_right, double dt);
+    [[nodiscard]] int first_playable_track_number() const noexcept;
+    [[nodiscard]] int pick_random_playable_track() const noexcept;
+    [[nodiscard]] bool is_playable_track_index(size_t index) const noexcept;
 };
 
 } // namespace mycds::gui

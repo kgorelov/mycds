@@ -7,6 +7,7 @@
 #include "source/cue_parser.hpp"
 #include "source/disc_source.hpp"
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -466,6 +467,77 @@ TEST(MetadataStoreAndWorkflowTest, InteractiveLookupEditSidecarPersistenceAndSaf
     EXPECT_EQ(
         parsed_after.layout.tracks[2].indexes[1].lba,
         parsed_before.layout.tracks[2].indexes[1].lba);
+
+    fs::remove_all(temp_dir, ec);
+}
+
+class ScopedEnvVar {
+public:
+    ScopedEnvVar(const char* name, const char* value) : name_(name) {
+        if (const char* prev = std::getenv(name_)) {
+            had_prev_ = true;
+            prev_value_ = prev;
+        }
+        set(value);
+    }
+
+    ~ScopedEnvVar() {
+        if (had_prev_) {
+            setenv(name_, prev_value_.c_str(), 1);
+        } else {
+            unsetenv(name_);
+        }
+    }
+
+    void set(const char* value) {
+        if (value) {
+            setenv(name_, value, 1);
+        } else {
+            unsetenv(name_);
+        }
+    }
+
+private:
+    const char* name_;
+    bool had_prev_{false};
+    std::string prev_value_{};
+};
+
+TEST(MetadataStoreTest, DefaultSidecarPathUsesCddbCacheByDiscId) {
+    namespace fs = std::filesystem;
+    const fs::path temp_dir = fs::temp_directory_path() / "mycds_cache_path_test";
+    std::error_code ec;
+    fs::remove_all(temp_dir, ec);
+
+    DiscLayout layout = make_ok_computer_layout();
+    const std::string expected_disc_id =
+        calculate_cddb_disc_id(layout.discInfo, layout.tracks).discIdHex;
+
+    const fs::path xdg_cache = temp_dir / "xdg_cache";
+    const fs::path fake_home = temp_dir / "home";
+    ScopedEnvVar xdg_guard("XDG_CACHE_HOME", xdg_cache.c_str());
+    ScopedEnvVar home_guard("HOME", fake_home.c_str());
+
+    layout.sourcePath = "/some/music/album/disc.cue";
+    const fs::path image_cache = MetadataStore::defaultSidecarPath(layout);
+
+    layout.sourcePath = "/dev/sr0";
+    const fs::path cd_cache = MetadataStore::defaultSidecarPath(layout);
+
+    const fs::path expected_xdg_path =
+        xdg_cache / "mycds" / "cddb" / (expected_disc_id + ".json");
+    EXPECT_EQ(image_cache, expected_xdg_path);
+    EXPECT_EQ(cd_cache, expected_xdg_path);
+
+    // Even if databaseDiscId is set to something else, calculated disc ID wins
+    layout.discMetadata.databaseDiscId = "deadbeef";
+    EXPECT_EQ(MetadataStore::defaultSidecarPath(layout), expected_xdg_path);
+
+    // When XDG_CACHE_HOME is unset, fallback to $HOME/.cache/mycds/cddb/<disc_id>.json
+    xdg_guard.set(nullptr);
+    EXPECT_EQ(
+        MetadataStore::defaultSidecarPath(layout),
+        fake_home / ".cache" / "mycds" / "cddb" / (expected_disc_id + ".json"));
 
     fs::remove_all(temp_dir, ec);
 }
