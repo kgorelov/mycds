@@ -34,8 +34,9 @@ void DrawPlayPausePictogram(ImDrawList* draw_list, const ImVec2& center, bool is
     const bool play_bright = is_playing || pressed;
     const bool pause_bright = !is_playing || pressed;
 
-    const ImU32 play_core = play_bright ? kColCyanGlowCore : (hovered ? kColCyanBright : kColCyanMuted);
-    const ImU32 pause_core = pause_bright ? kColCyanGlowCore : (hovered ? kColCyanBright : kColCyanMuted);
+    const auto& pal = GetThemePalette();
+    const ImU32 play_core = play_bright ? pal.accent_glow_core : (hovered ? pal.accent_bright : pal.accent_muted);
+    const ImU32 pause_core = pause_bright ? pal.accent_glow_core : (hovered ? pal.accent_bright : pal.accent_muted);
 
     // Symmetric coordinates around center matching rewind chevron geometry (width: 9.5f, height: 20.0f)
     // Play triangle on left: from center.x - 14.5f to center.x - 5.0f (width 9.5f, height [-10.0, +10.0])
@@ -56,7 +57,8 @@ void DrawPlayPausePictogram(ImDrawList* draw_list, const ImVec2& center, bool is
 
 void DrawStopPictogram(ImDrawList* draw_list, const ImVec2& center, bool hovered, bool pressed) {
     const bool is_bright = pressed || hovered;
-    const ImU32 core_col = pressed ? kColCyanGlowCore : (hovered ? kColCyanBright : kColCyanMuted);
+    const auto& pal = GetThemePalette();
+    const ImU32 core_col = pressed ? pal.accent_glow_core : (hovered ? pal.accent_bright : pal.accent_muted);
 
     // Exactly centered 19x19 square: [-9.5, +9.5]
     const ImVec2 min_pos(center.x - 9.5f, center.y - 9.5f);
@@ -67,7 +69,8 @@ void DrawStopPictogram(ImDrawList* draw_list, const ImVec2& center, bool hovered
 
 void DrawPrevPictogram(ImDrawList* draw_list, const ImVec2& center, bool is_seeking, bool hovered, bool pressed) {
     const bool is_active = pressed || is_seeking;
-    const ImU32 base_col = is_active ? kColCyanGlowCore : (hovered ? kColCyanBright : kColCyanMuted);
+    const auto& pal = GetThemePalette();
+    const ImU32 base_col = is_active ? pal.accent_glow_core : (hovered ? pal.accent_bright : pal.accent_muted);
 
     // Seeking animation wave flowing leftwards: <<
     float wave_q = 1.0f;
@@ -113,7 +116,8 @@ void DrawPrevPictogram(ImDrawList* draw_list, const ImVec2& center, bool is_seek
 
 void DrawNextPictogram(ImDrawList* draw_list, const ImVec2& center, bool is_seeking, bool hovered, bool pressed) {
     const bool is_active = pressed || is_seeking;
-    const ImU32 base_col = is_active ? kColCyanGlowCore : (hovered ? kColCyanBright : kColCyanMuted);
+    const auto& pal = GetThemePalette();
+    const ImU32 base_col = is_active ? pal.accent_glow_core : (hovered ? pal.accent_bright : pal.accent_muted);
 
     // Seeking animation wave flowing rightwards: >>
     float wave_p = 1.0f;
@@ -159,7 +163,8 @@ void DrawNextPictogram(ImDrawList* draw_list, const ImVec2& center, bool is_seek
 
 void DrawEjectPictogram(ImDrawList* draw_list, const ImVec2& center, bool hovered, bool pressed) {
     const bool is_bright = pressed || hovered;
-    const ImU32 core_col = pressed ? kColCyanGlowCore : (hovered ? kColCyanBright : kColCyanMuted);
+    const auto& pal = GetThemePalette();
+    const ImU32 core_col = pressed ? pal.accent_glow_core : (hovered ? pal.accent_bright : pal.accent_muted);
 
     // Upward chevron triangle matching rewind chevron geometry (base width 20.0f, height 10.0f)
     // Tip at center.x, center.y - 8.0f; Base at center.y + 2.0f; Left/Right at center.x +- 10.0f
@@ -210,7 +215,8 @@ void DrawRecordPictogram(ImDrawList* draw_list, const ImVec2& center, bool is_re
 
 void DrawShufflePictogram(ImDrawList* draw_list, const ImVec2& center, bool is_active, bool hovered, bool pressed) {
     const bool is_bright = is_active || pressed;
-    const ImU32 core_col = is_bright ? kColCyanGlowCore : (hovered ? kColCyanBright : kColCyanMuted);
+    const auto& pal = GetThemePalette();
+    const ImU32 core_col = is_bright ? pal.accent_glow_core : (hovered ? pal.accent_bright : pal.accent_muted);
 
     // Centered crossing arrow paths: [-21.0, +13.5], LED at +20.0
     const float y1 = center.y - 5.0f;
@@ -234,18 +240,19 @@ void DrawShufflePictogram(ImDrawList* draw_list, const ImVec2& center, bool is_a
 
     // Active status mini-LED indicator dot on right side
     const ImVec2 led_center(center.x + 20.0f, center.y);
-    draw_list->AddCircleFilled(led_center, 3.0f, IM_COL32(18, 20, 24, 255));
+    draw_list->AddCircleFilled(led_center, 3.0f, IsLightTheme() ? IM_COL32(110, 118, 130, 255) : IM_COL32(18, 20, 24, 255));
     if (is_active) {
-        draw_list->AddCircle(led_center, 4.0f, IM_COL32(0, 240, 255, 120), 0, 2.0f);
-        draw_list->AddCircleFilled(led_center, 2.2f, kColCyanGlowCore);
+        draw_list->AddCircle(led_center, 4.0f, pal.bloom_mid_bright, 0, 2.0f);
+        draw_list->AddCircleFilled(led_center, 2.2f, pal.accent_glow_core);
     } else {
-        draw_list->AddCircleFilled(led_center, 2.0f, IM_COL32(0, 50, 65, 200));
+        draw_list->AddCircleFilled(led_center, 2.0f, IsLightTheme() ? IM_COL32(150, 158, 170, 220) : IM_COL32(0, 50, 65, 200));
     }
 }
 
 void DrawRepeatPictogram(ImDrawList* draw_list, const ImVec2& center, RepeatMode mode, bool hovered, bool pressed) {
+    const auto& pal = GetThemePalette();
     const bool is_active = (mode != RepeatMode::Off) || pressed;
-    const ImU32 core_col = is_active ? kColCyanGlowCore : (hovered ? kColCyanBright : kColCyanMuted);
+    const ImU32 core_col = is_active ? pal.accent_glow_core : (hovered ? pal.accent_bright : pal.accent_muted);
 
     // Looping arrows rectangle: [-20.0, +4.0], text at +10.5
     const ImVec2 loop_min(center.x - 20.0f, center.y - 6.0f);
@@ -266,11 +273,11 @@ void DrawRepeatPictogram(ImDrawList* draw_list, const ImVec2& center, RepeatMode
     // Mode status text: "1" or "A" on right side
     const ImVec2 text_pos(center.x + 10.5f, center.y - 7.0f);
     if (mode == RepeatMode::Track) {
-        draw_list->AddText(text_pos, kColCyanGlowCore, "1");
+        draw_list->AddText(text_pos, pal.accent_glow_core, "1");
     } else if (mode == RepeatMode::Disc) {
-        draw_list->AddText(text_pos, kColCyanBright, "A");
+        draw_list->AddText(text_pos, pal.accent_bright, "A");
     } else {
-        draw_list->AddText(text_pos, IM_COL32(60, 70, 80, 180), "-");
+        draw_list->AddText(text_pos, IsLightTheme() ? pal.accent_muted : IM_COL32(60, 70, 80, 180), "-");
     }
 }
 
@@ -349,19 +356,24 @@ void RenderHardwareKnob(
             tick_lit = (tick_angle <= current_angle + 0.02f);
         }
 
+        const auto& pal = GetThemePalette();
         const ImU32 tick_col = tick_lit
-            ? ((is_balance && i == (kTotalTicks / 2)) ? kColCyanGlowCore : kColCyanBright)
-            : IM_COL32(50, 54, 62, 200);
+            ? ((is_balance && i == (kTotalTicks / 2)) ? pal.accent_glow_core : pal.accent_bright)
+            : (IsLightTheme() ? IM_COL32(118, 126, 138, 210) : IM_COL32(50, 54, 62, 200));
 
         if (tick_lit) {
-            draw_list->AddLine(p1, p2, IM_COL32(0, 225, 255, 75), 2.5f);
+            draw_list->AddLine(p1, p2, pal.bloom_mid_bright, 2.5f);
         }
         draw_list->AddLine(p1, p2, tick_col, (i == 0 || i == kTotalTicks - 1) ? 1.8f : 1.2f);
     }
 
+    const auto& pal = GetThemePalette();
+    const bool light = IsLightTheme();
+
     // 2. Knob base socket and drop shadow
-    draw_list->AddCircleFilled(ImVec2(center.x + 1.5f, center.y + 2.0f), radius + 1.5f, IM_COL32(0, 0, 0, 160));
-    draw_list->AddCircleFilled(center, radius + 1.0f, IM_COL32(18, 19, 22, 255));
+    draw_list->AddCircleFilled(ImVec2(center.x + 1.5f, center.y + 2.0f), radius + 1.5f,
+                               light ? IM_COL32(80, 88, 100, 120) : IM_COL32(0, 0, 0, 160));
+    draw_list->AddCircleFilled(center, radius + 1.0f, pal.socket_bg);
 
     // 3. Knurled outer rim (36 radial teeth around perimeter)
     constexpr int kKnurlCount = 36;
@@ -371,35 +383,43 @@ void RenderHardwareKnob(
         const float sa = std::sin(angle);
         const ImVec2 p1(center.x + (radius - 3.0f) * ca, center.y + (radius - 3.0f) * sa);
         const ImVec2 p2(center.x + radius * ca, center.y + radius * sa);
-        const ImU32 knurl_col = (angle < kPi) ? IM_COL32(130, 136, 146, 200) : IM_COL32(32, 34, 40, 220);
+        const ImU32 knurl_col = (angle < kPi)
+            ? (light ? IM_COL32(236, 240, 248, 220) : IM_COL32(130, 136, 146, 200))
+            : (light ? IM_COL32(102, 110, 124, 220) : IM_COL32(32, 34, 40, 220));
         draw_list->AddLine(p1, p2, knurl_col, 1.2f);
     }
 
-    // 4. Circular brushed metal face (darker tone harmonizing with buttons)
-    draw_list->AddCircleFilled(center, radius - 3.0f, is_hovered ? IM_COL32(84, 88, 96, 255) : IM_COL32(72, 75, 82, 255));
+    // 4. Circular brushed metal face
+    draw_list->AddCircleFilled(
+        center, radius - 3.0f,
+        light ? (is_hovered ? IM_COL32(214, 220, 230, 255) : IM_COL32(198, 204, 214, 255))
+              : (is_hovered ? IM_COL32(84, 88, 96, 255) : IM_COL32(72, 75, 82, 255)));
 
     // Concentric machined groove rings
-    draw_list->AddCircle(center, radius - 5.5f, IM_COL32(50, 52, 58, 160), 0, 1.0f);
-    draw_list->AddCircle(center, radius - 8.5f, IM_COL32(96, 100, 110, 120), 0, 1.0f);
-    draw_list->AddCircle(center, radius - 11.5f, IM_COL32(48, 50, 56, 180), 0, 1.0f);
+    draw_list->AddCircle(center, radius - 5.5f,
+                         light ? IM_COL32(135, 142, 155, 160) : IM_COL32(50, 52, 58, 160), 0, 1.0f);
+    draw_list->AddCircle(center, radius - 8.5f,
+                         light ? IM_COL32(236, 240, 248, 160) : IM_COL32(96, 100, 110, 120), 0, 1.0f);
+    draw_list->AddCircle(center, radius - 11.5f,
+                         light ? IM_COL32(130, 138, 150, 180) : IM_COL32(48, 50, 56, 180), 0, 1.0f);
 
     // Overhead ambient light specular reflection
-    draw_list->AddCircle(center, radius - 3.0f, kColBevelTopLight, 0, 1.2f);
+    draw_list->AddCircle(center, radius - 3.0f, pal.bevel_top_light, 0, 1.2f);
 
     // 5. Center recessed cap with milled bevel
     const float cap_r = radius * 0.46f;
-    draw_list->AddCircleFilled(center, cap_r, IM_COL32(28, 29, 34, 255));
-    draw_list->AddCircle(center, cap_r, IM_COL32(16, 17, 20, 255), 0, 1.2f);
-    draw_list->AddCircle(center, cap_r - 1.0f, IM_COL32(60, 64, 72, 180), 0, 1.0f);
+    draw_list->AddCircleFilled(center, cap_r, light ? IM_COL32(168, 174, 186, 255) : IM_COL32(28, 29, 34, 255));
+    draw_list->AddCircle(center, cap_r, light ? IM_COL32(105, 112, 124, 255) : IM_COL32(16, 17, 20, 255), 0, 1.2f);
+    draw_list->AddCircle(center, cap_r - 1.0f, light ? IM_COL32(230, 235, 244, 200) : IM_COL32(60, 64, 72, 180), 0, 1.0f);
 
-    // 6. Cyan backlit indicator pointer notch
+    // 6. Backlit indicator pointer notch
     const float ptr_ca = std::cos(current_angle - 0.5f * kPi);
     const float ptr_sa = std::sin(current_angle - 0.5f * kPi);
     const ImVec2 ptr_start(center.x + (cap_r + 1.0f) * ptr_ca, center.y + (cap_r + 1.0f) * ptr_sa);
     const ImVec2 ptr_end(center.x + (radius - 3.5f) * ptr_ca, center.y + (radius - 3.5f) * ptr_sa);
 
     // Diffuse pointer glow
-    DrawDiffusedLine(draw_list, ptr_start, ptr_end, kColCyanGlowCore, 1.8f, true);
+    DrawDiffusedLine(draw_list, ptr_start, ptr_end, pal.accent_glow_core, 1.8f, true);
 
     // 7. Labels underneath knob
     char val_buf[32];
@@ -421,8 +441,14 @@ void RenderHardwareKnob(
     const ImVec2 label_pos(center.x - label_size.x * 0.5f, center.y + radius + 7.0f);
     const ImVec2 val_pos(center.x - val_size.x * 0.5f, center.y + radius + 18.0f);
 
-    draw_list->AddText(label_pos, IM_COL32(185, 190, 205, 230), label);
-    draw_list->AddText(val_pos, (is_hovered || is_active) ? kColCyanBright : IM_COL32(120, 130, 145, 210), val_buf);
+    draw_list->AddText(
+        label_pos,
+        light ? IM_COL32(34, 42, 56, 240) : IM_COL32(185, 190, 205, 230),
+        label);
+    draw_list->AddText(
+        val_pos,
+        (is_hovered || is_active) ? pal.accent_bright : (light ? pal.accent_muted : IM_COL32(120, 130, 145, 210)),
+        val_buf);
 
     if (is_hovered) {
         ImGui::SetTooltip("%s: %s\n(Drag or scroll to adjust, double-click to reset)", label, val_buf);
@@ -447,9 +473,7 @@ void RenderCdControls(CdDisplayModel& model, const ImVec2& size) {
 
     // 4 Corner heavy-duty chassis screws matching display and volume meter widgets
     auto draw_screw = [&](ImVec2 pos) {
-        draw_list->AddCircleFilled(pos, 3.0f, IM_COL32(40, 40, 44, 255));
-        draw_list->AddCircle(pos, 3.0f, IM_COL32(70, 70, 76, 255), 10, 1.0f);
-        draw_list->AddLine(ImVec2(pos.x - 1.8f, pos.y), ImVec2(pos.x + 1.8f, pos.y), IM_COL32(20, 20, 22, 255), 1.0f);
+        DrawChassisScrew(draw_list, pos);
     };
     draw_screw(ImVec2(panel_min.x + 10.0f, panel_min.y + 10.0f));
     draw_screw(ImVec2(panel_max.x - 10.0f, panel_min.y + 10.0f));
@@ -676,8 +700,12 @@ void RenderCdControls(CdDisplayModel& model, const ImVec2& size) {
 
     // Vertical precision divider line separating buttons and knobs
     const float div_x = current_x - 3.0f;
-    draw_list->AddLine(ImVec2(div_x, panel_min.y + 16.0f), ImVec2(div_x, panel_max.y - 16.0f), IM_COL32(18, 20, 24, 255), 1.0f);
-    draw_list->AddLine(ImVec2(div_x + 1.0f, panel_min.y + 16.0f), ImVec2(div_x + 1.0f, panel_max.y - 16.0f), IM_COL32(65, 70, 80, 140), 1.0f);
+    draw_list->AddLine(
+        ImVec2(div_x, panel_min.y + 16.0f), ImVec2(div_x, panel_max.y - 16.0f),
+        IsLightTheme() ? IM_COL32(122, 128, 140, 220) : IM_COL32(18, 20, 24, 255), 1.0f);
+    draw_list->AddLine(
+        ImVec2(div_x + 1.0f, panel_min.y + 16.0f), ImVec2(div_x + 1.0f, panel_max.y - 16.0f),
+        IsLightTheme() ? IM_COL32(244, 248, 255, 200) : IM_COL32(65, 70, 80, 140), 1.0f);
     current_x += 14.0f;
 
     // 8. Two round knobs next to each other: Volume and Balance

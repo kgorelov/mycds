@@ -1,8 +1,63 @@
 #pragma once
 
+#include "cd_display_model.h"
 #include "imgui.h"
 
 namespace mycds::gui {
+
+struct UiThemePalette {
+    ImU32 socket_bg{};
+    ImU32 socket_inner_shadow{};
+    ImU32 socket_bezel_light{};
+
+    ImU32 btn_metal_base{};
+    ImU32 btn_metal_hover{};
+    ImU32 btn_metal_active{};
+
+    ImU32 bevel_top_light{};
+    ImU32 bevel_left_light{};
+    ImU32 bevel_bottom_shadow{};
+    ImU32 bevel_right_shadow{};
+
+    ImU32 bevel_depressed_top{};
+    ImU32 bevel_depressed_left{};
+    ImU32 bevel_depressed_bottom{};
+    ImU32 bevel_depressed_right{};
+
+    ImU32 accent_glow_core{};
+    ImU32 accent_bright{};
+    ImU32 accent_muted{};
+    ImU32 accent_disabled{};
+
+    ImU32 bloom_outer_bright{};
+    ImU32 bloom_outer_dim{};
+    ImU32 bloom_mid_bright{};
+    ImU32 bloom_mid_dim{};
+    ImU32 bloom_inner_bright{};
+    ImU32 bloom_inner_dim{};
+    ImU32 icon_shadow{};
+
+    // Display / meter / playlist primary indicator colors (amber in Dark, blue in Light)
+    ImU32 indicator_lit_core{};
+    ImU32 indicator_lit_glow{};
+    ImU32 indicator_unlit{};
+    ImU32 indicator_text{};
+    ImU32 indicator_muted{};
+
+    // Smoked glass & chassis framing
+    ImU32 glass_bg{};
+    ImU32 bezel_dark{};
+    ImU32 bezel_light{};
+    ImU32 chassis_frame{};
+    ImU32 screw_fill{};
+    ImU32 screw_ring{};
+    ImU32 screw_slot{};
+};
+
+void SetActiveTheme(AppTheme theme);
+[[nodiscard]] AppTheme GetActiveTheme();
+[[nodiscard]] bool IsLightTheme();
+[[nodiscard]] const UiThemePalette& GetThemePalette();
 
 // Shared hardware UI color palette for sockets, brushed-metal buttons, bevels, and cyan backlight
 inline constexpr ImU32 kColSocketBg = IM_COL32(14, 15, 18, 255);

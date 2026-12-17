@@ -661,10 +661,12 @@ TEST(AppSettingsTests, LayoutAndVisibilityPersistence) {
 
     AppSettings saved;
     EXPECT_FALSE(saved.borderless_window);
+    EXPECT_EQ(saved.theme, AppTheme::Dark);
     saved.layout_mode = LayoutMode::Vertical;
     saved.show_playlist = false;
     saved.show_cd_cover = true;
     saved.borderless_window = true;
+    saved.theme = AppTheme::Light;
     saved.file_browser_view = FileBrowserViewMode::Icons;
     saved.library_view = LibraryViewMode::Covers;
     EXPECT_TRUE(save_app_settings(settings_path, saved));
@@ -674,6 +676,7 @@ TEST(AppSettingsTests, LayoutAndVisibilityPersistence) {
     EXPECT_FALSE(loaded.show_playlist);
     EXPECT_TRUE(loaded.show_cd_cover);
     EXPECT_TRUE(loaded.borderless_window);
+    EXPECT_EQ(loaded.theme, AppTheme::Light);
     EXPECT_EQ(loaded.file_browser_view, FileBrowserViewMode::Icons);
     EXPECT_EQ(loaded.library_view, LibraryViewMode::Covers);
 

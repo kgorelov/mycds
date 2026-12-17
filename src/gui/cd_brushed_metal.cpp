@@ -55,17 +55,22 @@ CdBrushedMetal::~CdBrushedMetal() {
     Shutdown();
 }
 
-std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height, uint32_t seed) {
+std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height, uint32_t seed, bool light_theme) {
     if (width <= 0 || height <= 0) {
         return {};
     }
 
-    static std::vector<RgbaPixel> s_cached_default_pixels;
-    static bool s_has_default_cached = false;
+    static std::vector<RgbaPixel> s_cached_default_dark_pixels;
+    static bool s_has_default_dark_cached = false;
+    static std::vector<RgbaPixel> s_cached_default_light_pixels;
+    static bool s_has_default_light_cached = false;
 
     if (width == kDefaultTileSizeWidth && height == kDefaultTileSizeHeight && seed == 0x4D594344) {
-        if (s_has_default_cached) {
-            return s_cached_default_pixels;
+        if (!light_theme && s_has_default_dark_cached) {
+            return s_cached_default_dark_pixels;
+        }
+        if (light_theme && s_has_default_light_cached) {
+            return s_cached_default_light_pixels;
         }
     }
 
@@ -124,8 +129,11 @@ std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height, uin
     }
 
     // 4. Evaluate half-quadrant and mirror symmetrically to all 4 quadrants
-    // Brighter base luminance (~40.0) with uniform macro distribution (no tile-repeating wave)
-    constexpr float kBaseLum = 40.0f;
+    // Dark theme: cool charcoal (~40.0). Light theme: brushed stainless steel (~194.0).
+    const float base_lum = light_theme ? 194.0f : 40.0f;
+    const float min_lum = light_theme ? 150.0f : 10.0f;
+    const float max_lum = light_theme ? 232.0f : 95.0f;
+    const float grain_scale = light_theme ? 1.15f : 1.0f;
     for (int y = 0; y < half_y; ++y) {
         const float r_b = row_base[y];
         const float* row_g1 = &g1[y * kK1];
@@ -145,13 +153,13 @@ std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height, uin
 
             const float s = sample_grid(row_g1, kK1) + sample_grid(row_g2, kK2) + sample_grid(row_g3, kK3);
             const float m = micro_half[y * half_x + x];
-            float lum = kBaseLum + r_b + s + m;
-            lum = std::clamp(lum, 10.0f, 95.0f);
+            float lum = base_lum + (r_b + s + m) * grain_scale;
+            lum = std::clamp(lum, min_lum, max_lum);
 
             RgbaPixel px;
-            px.r = static_cast<uint8_t>(std::clamp(lum * 0.96f, 0.0f, 255.0f));
-            px.g = static_cast<uint8_t>(std::clamp(lum * 0.98f, 0.0f, 255.0f));
-            px.b = static_cast<uint8_t>(std::clamp(lum * 1.04f, 0.0f, 255.0f));
+            px.r = static_cast<uint8_t>(std::clamp(lum * (light_theme ? 0.97f : 0.96f), 0.0f, 255.0f));
+            px.g = static_cast<uint8_t>(std::clamp(lum * (light_theme ? 0.99f : 0.98f), 0.0f, 255.0f));
+            px.b = static_cast<uint8_t>(std::clamp(lum * (light_theme ? 1.03f : 1.04f), 0.0f, 255.0f));
             px.a = 255;
 
             pixels[y * width + x] = px;
@@ -162,8 +170,13 @@ std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height, uin
     }
 
     if (width == kDefaultTileSizeWidth && height == kDefaultTileSizeHeight && seed == 0x4D594344) {
-        s_cached_default_pixels = pixels;
-        s_has_default_cached = true;
+        if (light_theme) {
+            s_cached_default_light_pixels = pixels;
+            s_has_default_light_cached = true;
+        } else {
+            s_cached_default_dark_pixels = pixels;
+            s_has_default_dark_cached = true;
+        }
     }
 
     return pixels;
@@ -218,7 +231,7 @@ bool CdBrushedMetal::Initialize(int width, int height) {
     width_ = width;
     height_ = height;
 
-    const std::vector<RgbaPixel> pixels = GeneratePixels(width_, height_);
+    const std::vector<RgbaPixel> pixels = GeneratePixels(width_, height_, 0x4D594344, light_theme_);
     if (pixels.empty()) {
         return false;
     }
@@ -295,6 +308,22 @@ void CdBrushedMetal::Shutdown() {
 
 void CdBrushedMetal::InvalidateCache() {
     cache_dirty_ = true;
+}
+
+void CdBrushedMetal::SetLightTheme(bool light) {
+    if (light_theme_ == light) {
+        return;
+    }
+    light_theme_ = light;
+    cache_dirty_ = true;
+    if (initialized_ && texture_id_ != 0) {
+        const std::vector<RgbaPixel> pixels = GeneratePixels(width_, height_, 0x4D594344, light_theme_);
+        if (!pixels.empty()) {
+            glBindTexture(GL_TEXTURE_2D, texture_id_);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width_, height_, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+    }
 }
 
 ImTextureRef CdBrushedMetal::GetButtonTextureRef() const {
@@ -410,21 +439,33 @@ void CdBrushedMetal::RenderChassisBolt(ImDrawList* draw_list, const ImVec2& cent
         return;
     }
 
-    // Outer recessed counterbore well
-    draw_list->AddCircleFilled(center, radius + 2.0f, IM_COL32(14, 14, 17, 240));
-    draw_list->AddCircle(center, radius + 2.0f, IM_COL32(38, 40, 46, 180), 24, 1.0f);
+    if (light_theme_) {
+        draw_list->AddCircleFilled(center, radius + 2.0f, IM_COL32(128, 134, 145, 220));
+        draw_list->AddCircle(center, radius + 2.0f, IM_COL32(236, 240, 248, 180), 24, 1.0f);
+        draw_list->AddCircleFilled(center, radius, IM_COL32(198, 204, 214, 255));
+        draw_list->AddCircle(center, radius, IM_COL32(246, 248, 252, 230), 24, 1.2f);
+        draw_list->AddCircle(center, radius - 1.2f, IM_COL32(120, 128, 140, 190), 24, 1.0f);
+        draw_list->PathArcTo(center, radius - 0.5f, 3.4f, 5.2f, 12);
+        draw_list->PathStroke(IM_COL32(252, 254, 255, 230), 0, 1.2f);
+        draw_list->PathArcTo(center, radius - 0.5f, 0.3f, 2.1f, 12);
+        draw_list->PathStroke(IM_COL32(100, 108, 120, 210), 0, 1.2f);
+    } else {
+        // Outer recessed counterbore well
+        draw_list->AddCircleFilled(center, radius + 2.0f, IM_COL32(14, 14, 17, 240));
+        draw_list->AddCircle(center, radius + 2.0f, IM_COL32(38, 40, 46, 180), 24, 1.0f);
 
-    // Milled outer bolt head
-    draw_list->AddCircleFilled(center, radius, IM_COL32(48, 50, 56, 255));
-    draw_list->AddCircle(center, radius, IM_COL32(75, 80, 92, 220), 24, 1.2f);
-    draw_list->AddCircle(center, radius - 1.2f, IM_COL32(32, 33, 38, 180), 24, 1.0f);
+        // Milled outer bolt head
+        draw_list->AddCircleFilled(center, radius, IM_COL32(48, 50, 56, 255));
+        draw_list->AddCircle(center, radius, IM_COL32(75, 80, 92, 220), 24, 1.2f);
+        draw_list->AddCircle(center, radius - 1.2f, IM_COL32(32, 33, 38, 180), 24, 1.0f);
 
-    // Rim specular highlight (top-left) and shadow (bottom-right)
-    draw_list->PathArcTo(center, radius - 0.5f, 3.4f, 5.2f, 12);
-    draw_list->PathStroke(IM_COL32(160, 170, 190, 220), 0, 1.2f);
+        // Rim specular highlight (top-left) and shadow (bottom-right)
+        draw_list->PathArcTo(center, radius - 0.5f, 3.4f, 5.2f, 12);
+        draw_list->PathStroke(IM_COL32(160, 170, 190, 220), 0, 1.2f);
 
-    draw_list->PathArcTo(center, radius - 0.5f, 0.3f, 2.1f, 12);
-    draw_list->PathStroke(IM_COL32(18, 18, 22, 220), 0, 1.2f);
+        draw_list->PathArcTo(center, radius - 0.5f, 0.3f, 2.1f, 12);
+        draw_list->PathStroke(IM_COL32(18, 18, 22, 220), 0, 1.2f);
+    }
 
     // Recessed hex socket with precalculated unit offsets
     const float r_hex = radius * 0.48f;
@@ -511,42 +552,43 @@ void CdBrushedMetal::RenderBackgroundDirect(ImDrawList* draw_list, const ImVec2&
             }
         }
     } else {
-        draw_list->AddRectFilled(screen_pos, max_pos, IM_COL32(38, 39, 42, 255));
+        draw_list->AddRectFilled(screen_pos, max_pos,
+                                 light_theme_ ? IM_COL32(190, 195, 203, 255) : IM_COL32(38, 39, 42, 255));
     }
 
     // Overhead ambient light gradient across the faceplate
     draw_list->AddRectFilledMultiColor(
         screen_pos,
         max_pos,
-        IM_COL32(255, 255, 255, 14),
-        IM_COL32(255, 255, 255, 14),
-        IM_COL32(0, 0, 0, 22),
-        IM_COL32(0, 0, 0, 22)
+        light_theme_ ? IM_COL32(255, 255, 255, 28) : IM_COL32(255, 255, 255, 14),
+        light_theme_ ? IM_COL32(255, 255, 255, 28) : IM_COL32(255, 255, 255, 14),
+        light_theme_ ? IM_COL32(0, 0, 0, 18) : IM_COL32(0, 0, 0, 22),
+        light_theme_ ? IM_COL32(0, 0, 0, 18) : IM_COL32(0, 0, 0, 22)
     );
 
     // Machined top chamfer highlight lines (precision-cut aluminum faceplate top edge)
     draw_list->AddLine(ImVec2(screen_pos.x, screen_pos.y),
                        ImVec2(max_pos.x, screen_pos.y),
-                       IM_COL32(110, 115, 130, 210), 1.2f);
+                       light_theme_ ? IM_COL32(248, 250, 255, 240) : IM_COL32(110, 115, 130, 210), 1.2f);
     draw_list->AddLine(ImVec2(screen_pos.x, screen_pos.y + 1.2f),
                        ImVec2(max_pos.x, screen_pos.y + 1.2f),
-                       IM_COL32(65, 70, 80, 140), 1.0f);
+                       light_theme_ ? IM_COL32(226, 230, 238, 180) : IM_COL32(65, 70, 80, 140), 1.0f);
 
     // Bottom chassis shadow / contact lines
     draw_list->AddLine(ImVec2(screen_pos.x, max_pos.y - 1.0f),
                        ImVec2(max_pos.x, max_pos.y - 1.0f),
-                       IM_COL32(10, 10, 12, 220), 1.0f);
+                       light_theme_ ? IM_COL32(128, 134, 144, 210) : IM_COL32(10, 10, 12, 220), 1.0f);
     draw_list->AddLine(ImVec2(screen_pos.x, max_pos.y),
                        ImVec2(max_pos.x, max_pos.y),
-                       IM_COL32(4, 4, 6, 255), 1.0f);
+                       light_theme_ ? IM_COL32(95, 102, 114, 255) : IM_COL32(4, 4, 6, 255), 1.0f);
 
     // Left and right edge subtle depth shading
     draw_list->AddLine(ImVec2(screen_pos.x, screen_pos.y),
                        ImVec2(screen_pos.x, max_pos.y),
-                       IM_COL32(70, 75, 85, 140), 1.0f);
+                       light_theme_ ? IM_COL32(236, 240, 248, 200) : IM_COL32(70, 75, 85, 140), 1.0f);
     draw_list->AddLine(ImVec2(max_pos.x - 1.0f, screen_pos.y),
                        ImVec2(max_pos.x - 1.0f, max_pos.y),
-                       IM_COL32(14, 14, 16, 200), 1.0f);
+                       light_theme_ ? IM_COL32(118, 124, 136, 220) : IM_COL32(14, 14, 16, 200), 1.0f);
 }
 
 void CdBrushedMetal::RenderPanelChassis(ImDrawList* draw_list, const ImVec2& min_pos, const ImVec2& max_pos, float rounding) {
@@ -557,15 +599,19 @@ void CdBrushedMetal::RenderPanelChassis(ImDrawList* draw_list, const ImVec2& min
     // The brushed metal background spans the entire window faceplate. The panel modules
     // sit seamlessly on this surface; a subtle recess tint and milled bezel create
     // authentic physical modular depth without redundant texture redraws or state changes.
-    draw_list->AddRectFilled(min_pos, max_pos, IM_COL32(0, 0, 0, 32), rounding);
+    draw_list->AddRectFilled(
+        min_pos, max_pos,
+        light_theme_ ? IM_COL32(138, 144, 156, 36) : IM_COL32(0, 0, 0, 32), rounding);
 
     // Outer precision-milled metallic bezel
-    draw_list->AddRect(min_pos, max_pos, IM_COL32(52, 54, 60, 255), rounding, 0, 1.5f);
+    draw_list->AddRect(
+        min_pos, max_pos,
+        light_theme_ ? IM_COL32(126, 132, 144, 255) : IM_COL32(52, 54, 60, 255), rounding, 0, 1.5f);
 
     // Chamfer highlight on top edge of panel
     draw_list->AddLine(ImVec2(min_pos.x + rounding, min_pos.y),
                        ImVec2(max_pos.x - rounding, min_pos.y),
-                       IM_COL32(80, 85, 96, 180), 1.0f);
+                       light_theme_ ? IM_COL32(246, 249, 255, 220) : IM_COL32(80, 85, 96, 180), 1.0f);
 }
 
 CdBrushedMetal& GetBrushedMetal() {

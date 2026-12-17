@@ -851,6 +851,28 @@ AppSettings load_app_settings(const std::filesystem::path& path) {
         return default_val;
     };
     settings.library_view = parse_library_view(settings.library_view);
+
+    auto parse_theme = [&](AppTheme default_val) {
+        const auto pos = content.find("\"theme\"");
+        if (pos == std::string::npos) {
+            return default_val;
+        }
+        const auto colon = content.find(':', pos);
+        if (colon == std::string::npos) {
+            return default_val;
+        }
+        const auto newline_pos = content.find('\n', colon);
+        const auto line_end = (newline_pos == std::string::npos) ? content.size() : newline_pos;
+        const std::string line = content.substr(colon, line_end - colon);
+        if (line.find("\"light\"") != std::string::npos) {
+            return AppTheme::Light;
+        }
+        if (line.find("\"dark\"") != std::string::npos) {
+            return AppTheme::Dark;
+        }
+        return default_val;
+    };
+    settings.theme = parse_theme(settings.theme);
     return settings;
 }
 
@@ -885,6 +907,8 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
         (settings.file_browser_view == FileBrowserViewMode::Icons) ? "icons" : "list";
     const char* library_view_str =
         (settings.library_view == LibraryViewMode::Covers) ? "covers" : "list";
+    const char* theme_str =
+        (settings.theme == AppTheme::Light) ? "light" : "dark";
 
     out << "{\n"
         << "  \"play_when_started\": " << (settings.play_when_started ? "true" : "false") << ",\n"
@@ -893,6 +917,7 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
         << "  \"show_playlist\": " << (settings.show_playlist ? "true" : "false") << ",\n"
         << "  \"show_cd_cover\": " << (settings.show_cd_cover ? "true" : "false") << ",\n"
         << "  \"borderless_window\": " << (settings.borderless_window ? "true" : "false") << ",\n"
+        << "  \"theme\": \"" << theme_str << "\",\n"
         << "  \"file_browser_view\": \"" << browser_view_str << "\",\n"
         << "  \"library_view\": \"" << library_view_str << "\"\n"
         << "}\n";

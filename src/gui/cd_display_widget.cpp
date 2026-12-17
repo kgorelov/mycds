@@ -6,6 +6,7 @@
 #include <string>
 
 #include "cd_brushed_metal.h"
+#include "cd_ui_style.h"
 
 namespace mycds::gui {
 
@@ -428,11 +429,16 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
     // Outer Chassis Frame (Brushed metal / chassis appearance)
     GetBrushedMetal().RenderPanelChassis(draw_list, screen_pos, display_end, 10.0f);
 
+    const auto& pal = GetThemePalette();
+    const ImU32 ind_lit_core = pal.indicator_lit_core;
+    const ImU32 ind_lit_glow = pal.indicator_lit_glow;
+    const ImU32 ind_unlit = pal.indicator_unlit;
+    const ImU32 ind_text = pal.indicator_text;
+    const ImU32 ind_muted = pal.indicator_muted;
+
     // Screw accents in corners
     auto draw_screw = [&](ImVec2 pos) {
-        draw_list->AddCircleFilled(pos, 3.5f, IM_COL32(40, 40, 44, 255));
-        draw_list->AddCircle(pos, 3.5f, IM_COL32(70, 70, 76, 255), 12, 1.0f);
-        draw_list->AddLine(ImVec2(pos.x - 2.0f, pos.y), ImVec2(pos.x + 2.0f, pos.y), IM_COL32(20, 20, 22, 255), 1.0f);
+        DrawChassisScrew(draw_list, pos);
     };
     draw_screw(ImVec2(screen_pos.x + 12.0f, screen_pos.y + 12.0f));
     draw_screw(ImVec2(display_end.x - 12.0f, screen_pos.y + 12.0f));
@@ -446,11 +452,11 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
     const float glass_h = glass_max.y - glass_min.y;
 
     // Recessed bezel shadow and border
-    draw_list->AddRectFilled(glass_min, glass_max, kGlassBg, 6.0f);
-    draw_list->AddRect(glass_min, glass_max, kBezelDark, 6.0f, 0, 2.5f);
+    draw_list->AddRectFilled(glass_min, glass_max, pal.glass_bg, 6.0f);
+    draw_list->AddRect(glass_min, glass_max, pal.bezel_dark, 6.0f, 0, 2.5f);
     draw_list->AddLine(ImVec2(glass_min.x + 1.0f, glass_max.y),
                        ImVec2(glass_max.x - 1.0f, glass_max.y),
-                       IM_COL32(60, 60, 65, 180), 1.0f);
+                       IsLightTheme() ? IM_COL32(236, 240, 248, 210) : IM_COL32(60, 60, 65, 180), 1.0f);
 
     // Subtle glass reflection sheen across top half
     draw_list->AddRectFilledMultiColor(
@@ -467,23 +473,23 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
 
     // Left brand header
     draw_list->AddText(ImVec2(glass_min.x + 20.0f, header_y),
-                       IM_COL32(160, 110, 50, 180), "COMPACT DISC DIGITAL AUDIO");
+                       ind_muted, "COMPACT DISC DIGITAL AUDIO");
 
     // Status indicators
     const bool has_disc = model.has_disc();
     const bool is_rec = model.is_recording();
     const bool is_play = has_disc && model.is_playing();
     const bool is_pause = has_disc && !is_play && !is_rec;
-    const ImU32 play_col = is_play ? kAmberLitCore : kAmberUnlit;
-    const ImU32 pause_col = is_pause ? kAmberLitCore : kAmberUnlit;
+    const ImU32 play_col = is_play ? ind_lit_core : ind_unlit;
+    const ImU32 pause_col = is_pause ? ind_lit_core : ind_unlit;
 
     if (is_play) {
-        draw_list->AddText(ImVec2(glass_min.x + 280.0f, header_y), kAmberLitGlow, "> PLAY");
+        draw_list->AddText(ImVec2(glass_min.x + 280.0f, header_y), ind_lit_glow, "> PLAY");
     }
     draw_list->AddText(ImVec2(glass_min.x + 280.0f, header_y), play_col, "> PLAY");
 
     if (is_pause) {
-        draw_list->AddText(ImVec2(glass_min.x + 345.0f, header_y), kAmberLitGlow, "|| PAUSE");
+        draw_list->AddText(ImVec2(glass_min.x + 345.0f, header_y), ind_lit_glow, "|| PAUSE");
     }
     draw_list->AddText(ImVec2(glass_min.x + 345.0f, header_y), pause_col, "|| PAUSE");
 
@@ -500,7 +506,7 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
 
     // "TRACK" label
     draw_list->AddText(ImVec2(glass_min.x + 40.0f, seg_y - 2.0f),
-                       IM_COL32(180, 130, 60, 200), "TRACK");
+                       ind_text, "TRACK");
 
     // "TOTAL" label
     char total_tracks_buf[16];
@@ -510,10 +516,10 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
         std::snprintf(total_tracks_buf, sizeof(total_tracks_buf), "/ --");
     }
     draw_list->AddText(ImVec2(glass_min.x + 145.0f, seg_y + 40.0f),
-                       IM_COL32(150, 100, 40, 190), total_tracks_buf);
+                       ind_muted, total_tracks_buf);
 
-    // "MIN" and "SEC" labels (turn red during recording emulation, normal amber otherwise)
-    const ImU32 label_time_col = is_rec ? IM_COL32(230, 70, 60, 220) : IM_COL32(180, 130, 60, 200);
+    // "MIN" and "SEC" labels (turn red during recording emulation, normal indicator otherwise)
+    const ImU32 label_time_col = is_rec ? IM_COL32(230, 70, 60, 220) : ind_text;
     draw_list->AddText(ImVec2(glass_min.x + 295.0f, seg_y - 2.0f),
                        label_time_col, "MIN");
     draw_list->AddText(ImVec2(glass_min.x + 440.0f, seg_y - 2.0f),
@@ -535,18 +541,20 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
 
     const float digits_start_y = seg_y + 14.0f;
 
-    // Track Digits (2 digits - normal amber)
+    // Track Digits (2 digits - normal indicator color)
     float cur_x = glass_min.x + 35.0f;
     DrawSevenSegmentDigit(draw_list, ImVec2(cur_x, digits_start_y),
-                          ImVec2(seg_digit_w, seg_digit_h), track_buf[0]);
+                          ImVec2(seg_digit_w, seg_digit_h), track_buf[0], 0.08f,
+                          ind_lit_core, ind_lit_glow, ind_unlit);
     cur_x += seg_digit_w + seg_digit_gap;
     DrawSevenSegmentDigit(draw_list, ImVec2(cur_x, digits_start_y),
-                          ImVec2(seg_digit_w, seg_digit_h), track_buf[1]);
+                          ImVec2(seg_digit_w, seg_digit_h), track_buf[1], 0.08f,
+                          ind_lit_core, ind_lit_glow, ind_unlit);
 
-    // Time Counter Digits: red when recording, amber when normal
-    const ImU32 timer_lit_core = is_rec ? kRedLitCore : kAmberLitCore;
-    const ImU32 timer_lit_glow = is_rec ? kRedLitGlow : kAmberLitGlow;
-    const ImU32 timer_unlit_col = is_rec ? kRedUnlit : kAmberUnlit;
+    // Time Counter Digits: red when recording, normal indicator when not
+    const ImU32 timer_lit_core = is_rec ? kRedLitCore : ind_lit_core;
+    const ImU32 timer_lit_glow = is_rec ? kRedLitGlow : ind_lit_glow;
+    const ImU32 timer_unlit_col = is_rec ? kRedUnlit : ind_unlit;
 
     // Time Digits (Minutes : Seconds)
     cur_x = glass_min.x + 265.0f;
@@ -816,10 +824,14 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
             ? std::clamp(static_cast<int>(std::floor(hover_frac * kProgressSegments)), 0, kProgressSegments - 1)
             : -1;
 
-        const ImU32 seg_lit_core = is_rec ? kRedLitCore : kAmberLitCore;
-        const ImU32 seg_glow_outer = is_rec ? IM_COL32(230, 40, 30, 45) : IM_COL32(255, 110, 0, 45);
-        const ImU32 seg_glow_inner = is_rec ? IM_COL32(230, 40, 30, 120) : IM_COL32(255, 130, 0, 120);
-        const ImU32 seg_unlit = is_rec ? kRedUnlit : kAmberUnlit;
+        const ImU32 seg_lit_core = is_rec ? kRedLitCore : ind_lit_core;
+        const ImU32 seg_glow_outer = is_rec
+            ? IM_COL32(230, 40, 30, 45)
+            : (IsLightTheme() ? IM_COL32(30, 130, 255, 45) : IM_COL32(255, 110, 0, 45));
+        const ImU32 seg_glow_inner = is_rec
+            ? IM_COL32(230, 40, 30, 120)
+            : (IsLightTheme() ? IM_COL32(45, 155, 255, 120) : IM_COL32(255, 130, 0, 120));
+        const ImU32 seg_unlit = is_rec ? kRedUnlit : ind_unlit;
 
         for (int i = 0; i < kProgressSegments; ++i) {
             const float sx = bar_x + static_cast<float>(i) * (seg_w + kSegGap);
@@ -837,7 +849,9 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
                 draw_list->AddRectFilled(s_min, s_max, seg_lit_core, 1.0f);
             } else if (is_hover_marker) {
                 draw_list->AddRect(s_min, s_max, seg_glow_inner, 1.5f, 0, 3.0f);
-                draw_list->AddRectFilled(s_min, s_max, IM_COL32(180, 115, 20, 220), 1.0f);
+                draw_list->AddRectFilled(
+                    s_min, s_max,
+                    IsLightTheme() ? IM_COL32(55, 155, 235, 220) : IM_COL32(180, 115, 20, 220), 1.0f);
             } else {
                 draw_list->AddRectFilled(s_min, s_max, seg_unlit, 1.0f);
             }
@@ -846,7 +860,7 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
                 draw_list->AddRect(
                     ImVec2(s_min.x - 1.0f, s_min.y - 1.0f),
                     ImVec2(s_max.x + 1.0f, s_max.y + 1.0f),
-                    IM_COL32(255, 220, 120, 230), 1.0f, 0, 1.2f);
+                    IsLightTheme() ? IM_COL32(140, 215, 255, 230) : IM_COL32(255, 220, 120, 230), 1.0f, 0, 1.2f);
             }
         }
 

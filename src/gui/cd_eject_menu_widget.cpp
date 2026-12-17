@@ -61,6 +61,24 @@ void DrawCornerScrews(ImDrawList* draw_list, const ImVec2& min_pos, const ImVec2
     DrawChassisScrew(draw_list, ImVec2(max_pos.x - 10.0f, max_pos.y - 10.0f));
 }
 
+ImVec4 EjectChildBgColor() {
+    return IsLightTheme()
+        ? ImVec4(0.90f, 0.92f, 0.95f, 0.94f)
+        : ImVec4(0.06f, 0.07f, 0.08f, 0.90f);
+}
+
+ImVec4 EjectAccentColor() {
+    return IsLightTheme()
+        ? ImVec4(0.04f, 0.34f, 0.78f, 1.0f)
+        : ImVec4(0.0f, 0.90f, 1.0f, 1.0f);
+}
+
+ImVec4 EjectSectionHeaderColor() {
+    return IsLightTheme()
+        ? ImVec4(0.14f, 0.18f, 0.26f, 1.0f)
+        : ImVec4(0.78f, 0.82f, 0.88f, 1.0f);
+}
+
 std::string FormatDurationMmSs(int total_seconds) {
     const int mins = std::max(0, total_seconds) / 60;
     const int secs = std::max(0, total_seconds) % 60;
@@ -230,7 +248,7 @@ void RenderCdLoadScreen(CdDisplayModel& model) {
         }
     }
 
-    ImGui::TextColored(ImVec4(0.78f, 0.82f, 0.88f, 1.0f),
+    ImGui::TextColored(EjectSectionHeaderColor(),
                        "Select an optical CD drive present in the system:");
     ImGui::Spacing();
 
@@ -245,7 +263,7 @@ void RenderCdLoadScreen(CdDisplayModel& model) {
 
     // Recessed drive icons grid area
     const float list_height = std::max(180.0f, ImGui::GetContentRegionAvail().y - 90.0f);
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.08f, 0.90f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, EjectChildBgColor());
     ImGui::BeginChild("##CdDriveList", ImVec2(0.0f, list_height), true);
     {
         if (state.drives.empty()) {
@@ -323,7 +341,9 @@ void RenderCdLoadScreen(CdDisplayModel& model) {
                 const float text_box_x = card_min.x + 10.0f;
                 const float text_box_w = kCardWidth - 20.0f;
 
-                const ImU32 dev_col = is_selected ? kColCyanGlowCore : IM_COL32(226, 232, 242, 255);
+                const ImU32 dev_col = is_selected
+                    ? GetThemePalette().accent_glow_core
+                    : (IsLightTheme() ? IM_COL32(28, 34, 46, 255) : IM_COL32(226, 232, 242, 255));
                 DrawCenteredText(draw_list, font, base_font_sz * 1.08f,
                                  text_box_x, text_box_w, card_min.y + 116.0f,
                                  dev_col, drv.devicePath);
@@ -623,6 +643,7 @@ bool RenderHardwareNavButton(const char* str_id, const ImVec2& pos, const ImVec2
     const ImVec2 b_max(pos.x + size.x + offset.x, pos.y + size.y + offset.y);
     DrawButtonBrushedFace(draw_list, b_min, b_max, hovered, pressed);
 
+    const auto& pal = GetThemePalette();
     const bool has_label = (label != nullptr && label[0] != '\0');
     if (is_active) {
         const ImVec2 bar_min(b_min.x + (has_label ? 6.0f : 4.0f),
@@ -630,14 +651,14 @@ bool RenderHardwareNavButton(const char* str_id, const ImVec2& pos, const ImVec2
         const ImVec2 bar_max(b_min.x + (has_label ? 10.0f : 7.5f),
                              b_max.y - (has_label ? 8.0f : 7.0f));
         DrawDiffusedRect(draw_list, bar_min, bar_max, has_label ? 1.5f : 1.2f,
-                         kColCyanGlowCore, true);
+                         pal.accent_glow_core, true);
     }
 
     const ImU32 col = !enabled
-        ? IM_COL32(90, 96, 106, 160)
+        ? pal.accent_disabled
         : ((is_active || pressed)
-            ? kColCyanGlowCore
-            : (hovered ? kColCyanBright : IM_COL32(110, 210, 235, 235)));
+            ? pal.accent_glow_core
+            : (hovered ? pal.accent_bright : (IsLightTheme() ? pal.accent_muted : IM_COL32(110, 210, 235, 235))));
     const bool is_bright = enabled && (is_active || hovered || pressed);
     const float mid_y = (b_min.y + b_max.y) * 0.5f;
 
@@ -869,7 +890,7 @@ void RenderImageFileScreen(CdDisplayModel& model, bool just_entered) {
 
     // Active substring filter bar (shown when typing in the file browser)
     if (!browser.filter_query().empty()) {
-        ImGui::TextColored(ImVec4(0.0f, 0.90f, 1.0f, 1.0f), "Filter: \"%s\"",
+        ImGui::TextColored(EjectAccentColor(), "Filter: \"%s\"",
                            browser.filter_query().c_str());
         ImGui::SameLine();
         if (ImGui::SmallButton("Clear")) {
@@ -883,7 +904,7 @@ void RenderImageFileScreen(CdDisplayModel& model, bool just_entered) {
 
     // Directory & file list / icon grid (larger font + full keyboard navigation)
     const float list_height = std::max(160.0f, ImGui::GetContentRegionAvail().y - 34.0f);
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.08f, 0.90f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, EjectChildBgColor());
     ImGui::BeginChild("##ImageBrowserList", ImVec2(0.0f, list_height), true,
                       ImGuiWindowFlags_NoNavInputs);
     {
@@ -1154,7 +1175,7 @@ void RenderImageFileScreen(CdDisplayModel& model, bool just_entered) {
                 if (entry.isDirectory) {
                     ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.30f, 1.0f), "[DIR]");
                 } else if (FileBrowserState::is_supported_image_extension(entry.path)) {
-                    ImGui::TextColored(ImVec4(0.0f, 0.90f, 1.0f, 1.0f), "[IMG]");
+                    ImGui::TextColored(EjectAccentColor(), "[IMG]");
                 } else {
                     ImGui::TextDisabled("[FILE]");
                 }
@@ -1196,7 +1217,7 @@ void RenderImageFileScreen(CdDisplayModel& model, bool just_entered) {
     if (!browser.error_message().empty()) {
         ImGui::TextColored(ImVec4(1.0f, 0.38f, 0.35f, 1.0f), "%s", browser.error_message().c_str());
     } else if (!browser.selected_file().empty()) {
-        ImGui::TextColored(ImVec4(0.0f, 0.90f, 1.0f, 1.0f), "Selected: %s",
+        ImGui::TextColored(EjectAccentColor(), "Selected: %s",
                            browser.selected_file().filename().string().c_str());
     } else {
         ImGui::TextDisabled("Arrows/PgUp/PgDn to navigate, Enter to open/load, Backspace/Alt+Up for parent, type to filter.");
@@ -1433,7 +1454,7 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
         : (avail_w - item_gap_x - tracks_w);
 
     // Matching albums list or cover grid
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.08f, 0.90f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, EjectChildBgColor());
     ImGui::BeginChild("##LibAlbumList", ImVec2(albums_w, albums_h), true,
                       ImGuiWindowFlags_NoNavInputs);
     {
@@ -1454,9 +1475,10 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
 
             const ImVec2 grid_origin = ImGui::GetCursorPos();
             ImDrawList* dl = ImGui::GetWindowDrawList();
-            const ImU32 title_col = IM_COL32(0, 230, 255, 255);
-            const ImU32 artist_col = IM_COL32(215, 222, 232, 255);
-            const ImU32 meta_col = IM_COL32(150, 160, 175, 255);
+            const bool light_theme = IsLightTheme();
+            const ImU32 title_col = light_theme ? IM_COL32(12, 78, 195, 255) : IM_COL32(0, 230, 255, 255);
+            const ImU32 artist_col = light_theme ? IM_COL32(28, 34, 46, 255) : IM_COL32(215, 222, 232, 255);
+            const ImU32 meta_col = light_theme ? IM_COL32(82, 92, 108, 255) : IM_COL32(150, 160, 175, 255);
 
             for (std::size_t i = 0; i < matches.size(); ++i) {
                 const auto* entry = matches[i];
@@ -1613,8 +1635,9 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
                 ImGui::TextDisabled("Select an album to preview tracks.");
             } else {
                 ImDrawList* dl = ImGui::GetWindowDrawList();
-                const ImU32 title_col = IM_COL32(0, 230, 255, 255);
-                const ImU32 sub_col = IM_COL32(204, 214, 230, 255);
+                const bool light_theme = IsLightTheme();
+                const ImU32 title_col = light_theme ? IM_COL32(12, 78, 195, 255) : IM_COL32(0, 230, 255, 255);
+                const ImU32 sub_col = light_theme ? IM_COL32(34, 42, 56, 255) : IM_COL32(204, 214, 230, 255);
                 const ImU32 text_col = ImGui::GetColorU32(ImGuiCol_Text);
 
                 {
@@ -1676,7 +1699,7 @@ void RenderDiskInfoScreen(CdDisplayModel& model) {
     const bool use_vertical_tabs = (avail_w < kMinSplitWidth);
 
     auto render_album_header = [&]() {
-        ImGui::TextColored(ImVec4(0.0f, 0.90f, 1.0f, 1.0f), "%s", model.album_title().c_str());
+        ImGui::TextColored(EjectAccentColor(), "%s", model.album_title().c_str());
         const auto release_year = info_state.release_year_for_album(model.artist_name(), model.album_title());
         if (release_year.has_value()) {
             ImGui::Text("Artist: %s  |  Released: %d", model.artist_name().c_str(), *release_year);
@@ -1753,7 +1776,7 @@ void RenderDiskInfoScreen(CdDisplayModel& model) {
                 ImGui::Separator();
                 ImGui::Spacing();
             }
-            ImGui::TextColored(ImVec4(0.0f, 0.90f, 1.0f, 1.0f), "%s",
+            ImGui::TextColored(EjectAccentColor(), "%s",
                                sources[i].sourceName.c_str());
             ImGui::Spacing();
             ImGui::TextWrapped("%s", sources[i].text.c_str());
@@ -1767,7 +1790,7 @@ void RenderDiskInfoScreen(CdDisplayModel& model) {
             total_seconds += std::max(0, trk.duration_seconds);
         }
         const std::string total_dur = FormatDurationMmSs(total_seconds);
-        ImGui::TextColored(ImVec4(0.0f, 0.90f, 1.0f, 1.0f),
+        ImGui::TextColored(EjectAccentColor(),
                            "Tracklist (%zu tracks, Total %s)", tracks.size(), total_dur.c_str());
         ImGui::Separator();
         ImGui::Spacing();
@@ -1827,7 +1850,7 @@ void RenderDiskInfoScreen(CdDisplayModel& model) {
             render_cover_viewer(avail_w, rem_h);
             ImGui::EndChild();
         } else {
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.08f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, EjectChildBgColor());
             ImGui::BeginChild("##DiskInfoTabContent", ImVec2(0.0f, 0.0f), true);
             if (narrow_tab == 1) {
                 render_album_info();
@@ -1869,7 +1892,7 @@ void RenderDiskInfoScreen(CdDisplayModel& model) {
             }
             ImGui::SetCursorScreenPos(ImVec2(tab_pos.x, tab_pos.y + 46.0f));
 
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.08f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, EjectChildBgColor());
             ImGui::BeginChild("##DiskInfoTabContent", ImVec2(0.0f, 0.0f), true);
             {
                 if (active_tab == 0) {
@@ -1889,7 +1912,7 @@ void RenderDiskInfoScreen(CdDisplayModel& model) {
 
 void RenderPlaybackSettingsTab(AppSettings& settings, bool& changed) {
     ImGui::Spacing();
-    ImGui::TextColored(ImVec4(0.78f, 0.82f, 0.88f, 1.0f),
+    ImGui::TextColored(EjectSectionHeaderColor(),
                        "Configure startup and disc-loading playback behavior:");
     ImGui::Spacing();
     ImGui::Spacing();
@@ -1909,8 +1932,18 @@ void RenderPlaybackSettingsTab(AppSettings& settings, bool& changed) {
 
 void RenderInterfaceSettingsTab(AppSettings& settings, bool& changed) {
     ImGui::Spacing();
-    ImGui::TextColored(ImVec4(0.78f, 0.82f, 0.88f, 1.0f),
+    ImGui::TextColored(EjectSectionHeaderColor(),
                        "Layout & Optional Widgets:");
+    ImGui::Spacing();
+
+    const char* theme_items[] = {"Dark (Brushed Charcoal)", "Light (Stainless Steel)"};
+    int theme_idx = (settings.theme == AppTheme::Light) ? 1 : 0;
+    ImGui::SetNextItemWidth(220.0f);
+    if (ImGui::Combo("Theme", &theme_idx, theme_items, 2)) {
+        settings.theme = (theme_idx == 1) ? AppTheme::Light : AppTheme::Dark;
+        changed = true;
+    }
+    ImGui::TextDisabled("    Dark brushed metal with amber indicators, or stainless steel with blue indicators.");
     ImGui::Spacing();
 
     const char* layout_items[] = {"Dynamic (Auto)", "Horizontal", "Vertical"};
@@ -2013,11 +2046,19 @@ void RenderSettingsScreen(CdDisplayModel& model) {
         AppSettings settings = model.app_settings();
         bool changed = false;
 
-        ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.11f, 0.13f, 0.17f, 0.95f));
-        ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(0.16f, 0.30f, 0.38f, 0.95f));
-        ImGui::PushStyleColor(ImGuiCol_TabSelected, ImVec4(0.12f, 0.42f, 0.52f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_TabDimmed, ImVec4(0.09f, 0.11f, 0.14f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_TabDimmedSelected, ImVec4(0.12f, 0.32f, 0.40f, 0.95f));
+        if (IsLightTheme()) {
+            ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.78f, 0.82f, 0.88f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(0.64f, 0.76f, 0.92f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_TabSelected, ImVec4(0.56f, 0.72f, 0.92f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_TabDimmed, ImVec4(0.82f, 0.85f, 0.90f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_TabDimmedSelected, ImVec4(0.66f, 0.78f, 0.92f, 0.95f));
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.11f, 0.13f, 0.17f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(0.16f, 0.30f, 0.38f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_TabSelected, ImVec4(0.12f, 0.42f, 0.52f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_TabDimmed, ImVec4(0.09f, 0.11f, 0.14f, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_TabDimmedSelected, ImVec4(0.12f, 0.32f, 0.40f, 0.95f));
+        }
 
         if (ImGui::BeginTabBar("##SettingsTabs", ImGuiTabBarFlags_None)) {
             for (int i = 0; i < kNumTabs; ++i) {
@@ -2055,10 +2096,10 @@ void RenderSettingsScreen(CdDisplayModel& model) {
 
 void RenderAboutScreen() {
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.08f, 0.90f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, EjectChildBgColor());
     ImGui::BeginChild("##AboutContent", ImVec2(0.0f, 0.0f), true);
     {
-        ImGui::TextColored(ImVec4(0.0f, 0.90f, 1.0f, 1.0f), "MyCDs");
+        ImGui::TextColored(EjectAccentColor(), "MyCDs");
         ImGui::SameLine();
         ImGui::TextDisabled("v0.1.0");
         ImGui::Spacing();
@@ -2071,15 +2112,15 @@ void RenderAboutScreen() {
         ImGui::Separator();
         ImGui::Spacing();
 
-        ImGui::TextColored(ImVec4(0.80f, 0.84f, 0.90f, 1.0f), "Author:");
+        ImGui::TextColored(EjectSectionHeaderColor(), "Author:");
         ImGui::SameLine();
         ImGui::TextUnformatted("Kirill Gorelov");
 
-        ImGui::TextColored(ImVec4(0.80f, 0.84f, 0.90f, 1.0f), "Version:");
+        ImGui::TextColored(EjectSectionHeaderColor(), "Version:");
         ImGui::SameLine();
         ImGui::TextUnformatted("0.1.0");
 
-        ImGui::TextColored(ImVec4(0.80f, 0.84f, 0.90f, 1.0f), "GitHub:");
+        ImGui::TextColored(EjectSectionHeaderColor(), "GitHub:");
         ImGui::SameLine();
         ImGui::TextLinkOpenURL("https://github.com/kgorelov/mycds");
 
@@ -2087,7 +2128,7 @@ void RenderAboutScreen() {
         ImGui::Separator();
         ImGui::Spacing();
 
-        ImGui::TextColored(ImVec4(0.0f, 0.90f, 1.0f, 1.0f), "Eject Menu Shortcuts");
+        ImGui::TextColored(EjectAccentColor(), "Eject Menu Shortcuts");
         ImGui::Spacing();
         ImGui::TextDisabled("  Ctrl+Up / Ctrl+Down   Previous / Next screen");
         ImGui::TextDisabled("  Ctrl+C                CD");
@@ -2258,7 +2299,7 @@ void RenderEjectMenu(CdDisplayModel& model, const ImVec2& size) {
     ImGui::BeginChild("##EjectMenuContent", ImVec2(content_w, content_h), false,
                       ImGuiWindowFlags_NoBackground);
     {
-        ImGui::TextColored(ImVec4(0.0f, 0.90f, 1.0f, 1.0f), "%s",
+        ImGui::TextColored(EjectAccentColor(), "%s",
                            ScreenTitle(model.active_eject_screen()));
         ImGui::Spacing();
         ImGui::Separator();

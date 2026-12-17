@@ -61,6 +61,11 @@ enum class LibraryViewMode {
     Covers
 };
 
+enum class AppTheme {
+    Dark,
+    Light
+};
+
 struct TrackInfo {
     int number{1};
     int duration_seconds{222};
@@ -81,6 +86,7 @@ struct AppSettings {
     bool show_playlist{true};
     bool show_cd_cover{true};
     bool borderless_window{false};
+    AppTheme theme{AppTheme::Dark};
     FileBrowserViewMode file_browser_view{FileBrowserViewMode::List};
     LibraryViewMode library_view{LibraryViewMode::List};
 };

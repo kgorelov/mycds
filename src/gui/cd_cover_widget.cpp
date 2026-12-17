@@ -38,15 +38,16 @@ void RenderCdCoverWidget(CdDisplayModel& model, const ImVec2& size) {
     const ImVec2 art_min(art_x, panel_min.y + kPadTop);
     const ImVec2 art_max(art_x + art_size, art_min.y + art_size);
 
-    draw_list->AddRectFilled(art_min, art_max, IM_COL32(12, 14, 18, 255), 4.0f);
-    draw_list->AddRect(art_min, art_max, IM_COL32(0, 180, 220, 140), 4.0f, 0, 1.4f);
+    const bool light = IsLightTheme();
+    draw_list->AddRectFilled(art_min, art_max, light ? IM_COL32(14, 22, 34, 255) : IM_COL32(12, 14, 18, 255), 4.0f);
+    draw_list->AddRect(art_min, art_max, light ? IM_COL32(50, 145, 235, 190) : IM_COL32(0, 180, 220, 140), 4.0f, 0, 1.4f);
 
     const float disc_r = std::max(22.0f, art_size * 0.36f);
     const ImVec2 disc_center(art_min.x + art_size * 0.5f, art_min.y + art_size * 0.5f);
-    draw_list->AddCircle(disc_center, disc_r, IM_COL32(0, 210, 240, 150), 48, 1.8f);
-    draw_list->AddCircle(disc_center, disc_r * 0.65f, IM_COL32(0, 160, 195, 75), 36, 1.0f);
-    draw_list->AddCircle(disc_center, disc_r * 0.28f, IM_COL32(0, 210, 240, 120), 28, 1.2f);
-    draw_list->AddCircleFilled(disc_center, disc_r * 0.13f, IM_COL32(12, 14, 18, 255));
+    draw_list->AddCircle(disc_center, disc_r, light ? IM_COL32(80, 185, 255, 185) : IM_COL32(0, 210, 240, 150), 48, 1.8f);
+    draw_list->AddCircle(disc_center, disc_r * 0.65f, light ? IM_COL32(60, 150, 230, 100) : IM_COL32(0, 160, 195, 75), 36, 1.0f);
+    draw_list->AddCircle(disc_center, disc_r * 0.28f, light ? IM_COL32(80, 185, 255, 150) : IM_COL32(0, 210, 240, 120), 28, 1.2f);
+    draw_list->AddCircleFilled(disc_center, disc_r * 0.13f, light ? IM_COL32(14, 22, 34, 255) : IM_COL32(12, 14, 18, 255));
 
     // Compact 2-line album info footer underneath the cover
     const float footer_w = std::max(100.0f, panel_w - 2.0f * kPadX);
@@ -59,9 +60,13 @@ void RenderCdCoverWidget(CdDisplayModel& model, const ImVec2& size) {
         const float text_max_w = std::max(24.0f, footer_w - btn_w - 8.0f);
         const ImVec2 child_pos = ImGui::GetCursorScreenPos();
         ImGui::PushClipRect(child_pos, ImVec2(child_pos.x + text_max_w, child_pos.y + kFooterH), true);
-        ImGui::TextColored(ImVec4(0.0f, 0.90f, 1.0f, 1.0f), "%s", model.album_title().c_str());
-        ImGui::TextColored(ImVec4(0.75f, 0.79f, 0.85f, 1.0f), "%s  |  %d tracks",
-                           model.artist_name().c_str(), model.total_tracks());
+        ImGui::TextColored(
+            light ? ImVec4(0.04f, 0.32f, 0.75f, 1.0f) : ImVec4(0.0f, 0.90f, 1.0f, 1.0f),
+            "%s", model.album_title().c_str());
+        ImGui::TextColored(
+            light ? ImVec4(0.16f, 0.20f, 0.28f, 1.0f) : ImVec4(0.75f, 0.79f, 0.85f, 1.0f),
+            "%s  |  %d tracks",
+            model.artist_name().c_str(), model.total_tracks());
         ImGui::PopClipRect();
 
         ImGui::SetCursorPos(ImVec2(std::max(0.0f, footer_w - btn_w), 8.0f));

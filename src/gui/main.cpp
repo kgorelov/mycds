@@ -17,6 +17,7 @@
 #include "cd_eject_menu_widget.h"
 #include "cd_layout.h"
 #include "cd_playlist_widget.h"
+#include "cd_ui_style.h"
 #include "cd_volume_meter_widget.h"
 #include "eject_menu_state.h"
 #include "imgui.h"
@@ -255,6 +256,8 @@ int main(int argc, char* argv[]) {
                                                   mycds::gui::CdBrushedMetal::kDefaultTileSizeHeight)) {
         std::cerr << "Warning: Failed to initialize brushed metal texture\n";
     }
+    mycds::gui::AppTheme current_theme = startup_settings.theme;
+    mycds::gui::SetActiveTheme(current_theme);
 
     mycds::PlaybackControllerConfig controller_config;
     controller_config.audioConfig.preferredDriver = audio_driver;
@@ -327,6 +330,12 @@ int main(int argc, char* argv[]) {
         if ((ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || ev.type == SDL_EVENT_WINDOW_RESIZED) &&
             ev.window.windowID == SDL_GetWindowID(window)) {
             mycds::gui::GetBrushedMetal().InvalidateCache();
+        }
+
+        const mycds::gui::AppTheme desired_theme = display_model.app_settings().theme;
+        if (desired_theme != current_theme) {
+            current_theme = desired_theme;
+            mycds::gui::SetActiveTheme(current_theme);
         }
         if (ev.type == SDL_EVENT_KEY_DOWN) {
             if (ev.key.key == SDLK_F10 || ev.key.scancode == SDL_SCANCODE_F10) {
@@ -416,6 +425,12 @@ int main(int argc, char* argv[]) {
                 borderless_dragging = false;
             }
             mycds::gui::GetBrushedMetal().InvalidateCache();
+        }
+
+        const mycds::gui::AppTheme desired_theme = display_model.app_settings().theme;
+        if (desired_theme != current_theme) {
+            current_theme = desired_theme;
+            mycds::gui::SetActiveTheme(current_theme);
         }
 
         // Start the Dear ImGui frame

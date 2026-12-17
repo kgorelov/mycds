@@ -7,6 +7,7 @@
 #include <string>
 
 #include "cd_brushed_metal.h"
+#include "cd_ui_style.h"
 
 namespace mycds::gui {
 
@@ -126,27 +127,24 @@ void RenderCdVolumeMeter(const CdDisplayModel& model, const ImVec2& user_size) {
     // Outer Chassis Frame
     GetBrushedMetal().RenderPanelChassis(draw_list, screen_pos, display_end, 8.0f);
 
+    const auto& pal = GetThemePalette();
+
     // Corner screw accents
-    auto draw_screw = [&](ImVec2 pos) {
-        draw_list->AddCircleFilled(pos, 3.0f, IM_COL32(40, 40, 44, 255));
-        draw_list->AddCircle(pos, 3.0f, IM_COL32(70, 70, 76, 255), 10, 1.0f);
-        draw_list->AddLine(ImVec2(pos.x - 1.8f, pos.y), ImVec2(pos.x + 1.8f, pos.y), IM_COL32(20, 20, 22, 255), 1.0f);
-    };
-    draw_screw(ImVec2(screen_pos.x + 10.0f, screen_pos.y + 10.0f));
-    draw_screw(ImVec2(display_end.x - 10.0f, screen_pos.y + 10.0f));
-    draw_screw(ImVec2(screen_pos.x + 10.0f, display_end.y - 10.0f));
-    draw_screw(ImVec2(display_end.x - 10.0f, display_end.y - 10.0f));
+    DrawChassisScrew(draw_list, ImVec2(screen_pos.x + 10.0f, screen_pos.y + 10.0f));
+    DrawChassisScrew(draw_list, ImVec2(display_end.x - 10.0f, screen_pos.y + 10.0f));
+    DrawChassisScrew(draw_list, ImVec2(screen_pos.x + 10.0f, display_end.y - 10.0f));
+    DrawChassisScrew(draw_list, ImVec2(display_end.x - 10.0f, display_end.y - 10.0f));
 
     // Inner Smoked Glass Window
     const ImVec2 glass_min(screen_pos.x + 22.0f, screen_pos.y + 8.0f);
     const ImVec2 glass_max(display_end.x - 22.0f, display_end.y - 8.0f);
     const float glass_h = glass_max.y - glass_min.y;
 
-    draw_list->AddRectFilled(glass_min, glass_max, kGlassBg, 5.0f);
-    draw_list->AddRect(glass_min, glass_max, kBezelDark, 5.0f, 0, 2.0f);
+    draw_list->AddRectFilled(glass_min, glass_max, pal.glass_bg, 5.0f);
+    draw_list->AddRect(glass_min, glass_max, pal.bezel_dark, 5.0f, 0, 2.0f);
     draw_list->AddLine(ImVec2(glass_min.x + 1.0f, glass_max.y),
                        ImVec2(glass_max.x - 1.0f, glass_max.y),
-                       IM_COL32(60, 60, 65, 180), 1.0f);
+                       IsLightTheme() ? IM_COL32(236, 240, 248, 210) : IM_COL32(60, 60, 65, 180), 1.0f);
 
     // Glass glare reflection
     draw_list->AddRectFilledMultiColor(
@@ -202,8 +200,8 @@ void RenderCdVolumeMeter(const CdDisplayModel& model, const ImVec2& user_size) {
         ImU32 text_col = IM_COL32(130, 130, 136, 200);
 
         if (sp.is_ref_zero) {
-            tick_col = kAmberLitCore;
-            text_col = kAmberLitCore;
+            tick_col = pal.indicator_lit_core;
+            text_col = pal.indicator_lit_core;
         } else if (col_type == LedColorType::Yellow) {
             tick_col = IM_COL32(200, 180, 50, 180);
             text_col = IM_COL32(220, 200, 60, 210);
@@ -226,7 +224,7 @@ void RenderCdVolumeMeter(const CdDisplayModel& model, const ImVec2& user_size) {
 
     // "dB" unit label
     draw_list->AddText(ImVec2(led_start_x + kLedRowW + 6.0f, scale_y),
-                       kAmberText, "dB");
+                       pal.indicator_text, "dB");
 
     // Channel Badges (CH-L and CH-R)
     auto draw_channel_badge = [&](ImVec2 pos, const char* label) {
@@ -237,7 +235,7 @@ void RenderCdVolumeMeter(const CdDisplayModel& model, const ImVec2& user_size) {
         const ImVec2 txt_sz = ImGui::CalcTextSize(label);
         const ImVec2 txt_pos(pos.x + (32.0f - txt_sz.x) * 0.5f,
                              pos.y + (kLedSize - txt_sz.y) * 0.5f);
-        draw_list->AddText(txt_pos, kAmberText, label);
+        draw_list->AddText(txt_pos, pal.indicator_text, label);
     };
 
     draw_channel_badge(ImVec2(glass_min.x + 12.0f, row_y_left), "L");
