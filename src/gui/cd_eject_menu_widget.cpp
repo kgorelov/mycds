@@ -1479,11 +1479,15 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
                 const bool double_clicked = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                 ImGui::PopID();
 
-                if (clicked) {
-                    library.set_selected_index(i);
-                }
                 if (double_clicked) {
+                    library.set_selected_index(i);
                     load_library_entry(*entry);
+                } else if (clicked) {
+                    if (is_selected) {
+                        library.clear_selection();
+                    } else {
+                        library.set_selected_index(i);
+                    }
                 }
                 if (is_selected && scroll_to_selection) {
                     ImGui::SetScrollHereY(0.5f);
@@ -1561,9 +1565,13 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
                     library.selected_index().has_value() && (*library.selected_index() == i);
                 ImGui::PushID(static_cast<int>(i));
                 if (ImGui::Selectable("##LibAlbumRow", is_selected, ImGuiSelectableFlags_AllowDoubleClick)) {
-                    library.set_selected_index(i);
                     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                        library.set_selected_index(i);
                         load_library_entry(*entry);
+                    } else if (is_selected) {
+                        library.clear_selection();
+                    } else {
+                        library.set_selected_index(i);
                     }
                 }
                 if (is_selected && scroll_to_selection) {
@@ -1579,6 +1587,11 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
                 std::snprintf(meta_buf, sizeof(meta_buf), " (%d) [%s]", entry->year, entry->genre.c_str());
                 DrawHighlightedText(dl, text_pos, meta_buf, "", text_col, kMatchGreenCol);
             }
+        }
+        if (ImGui::IsWindowHovered(ImGuiHoveredFlags_None) &&
+            !ImGui::IsAnyItemHovered() &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            library.clear_selection();
         }
     }
     ImGui::EndChild();
