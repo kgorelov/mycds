@@ -765,6 +765,7 @@ AppSettings load_app_settings(const std::filesystem::path& path) {
     settings.auto_play_on_disc_load = parse_bool_key("auto_play_on_disc_load", settings.auto_play_on_disc_load);
     settings.show_playlist = parse_bool_key("show_playlist", settings.show_playlist);
     settings.show_cd_cover = parse_bool_key("show_cd_cover", settings.show_cd_cover);
+    settings.borderless_window = parse_bool_key("borderless_window", settings.borderless_window);
 
     auto parse_layout_mode = [&](LayoutMode default_val) {
         const auto pos = content.find("\"layout_mode\"");
@@ -875,6 +876,7 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
         << "  \"layout_mode\": \"" << layout_str << "\",\n"
         << "  \"show_playlist\": " << (settings.show_playlist ? "true" : "false") << ",\n"
         << "  \"show_cd_cover\": " << (settings.show_cd_cover ? "true" : "false") << ",\n"
+        << "  \"borderless_window\": " << (settings.borderless_window ? "true" : "false") << ",\n"
         << "  \"file_browser_view\": \"" << browser_view_str << "\",\n"
         << "  \"library_view\": \"" << library_view_str << "\"\n"
         << "}\n";

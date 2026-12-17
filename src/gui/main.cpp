@@ -26,6 +26,37 @@
 
 namespace {
 
+constexpr int kBorderlessResizeCornerSize = 18;
+
+struct BorderlessHitTestState {
+    bool is_wayland{false};
+    bool allow_drag{false};
+};
+
+bool is_in_bottom_right_resize_corner(SDL_Window* window, int x, int y) {
+    if (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) {
+        return false;
+    }
+    int w = 0;
+    int h = 0;
+    SDL_GetWindowSize(window, &w, &h);
+    return x >= (w - kBorderlessResizeCornerSize) &&
+           y >= (h - kBorderlessResizeCornerSize);
+}
+
+SDL_HitTestResult SDLCALL borderless_hit_test(SDL_Window* win,
+                                              const SDL_Point* area,
+                                              void* data) {
+    if (is_in_bottom_right_resize_corner(win, area->x, area->y)) {
+        return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
+    }
+    const auto* state = static_cast<const BorderlessHitTestState*>(data);
+    if (state && state->is_wayland && state->allow_drag) {
+        return SDL_HITTEST_DRAGGABLE;
+    }
+    return SDL_HITTEST_NORMAL;
+}
+
 void print_gui_usage(std::string_view prog) {
     std::cout << "Usage: " << prog << " [options] [device_or_image]\n\n"
               << "Options:\n"
@@ -147,9 +178,15 @@ int main(int argc, char* argv[]) {
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
 
-    const SDL_WindowFlags window_flags = SDL_WINDOW_OPENGL |
-                                         SDL_WINDOW_RESIZABLE |
-                                         SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    const mycds::gui::AppSettings startup_settings =
+        mycds::gui::load_app_settings(mycds::gui::default_settings_path());
+
+    SDL_WindowFlags window_flags = SDL_WINDOW_OPENGL |
+                                   SDL_WINDOW_RESIZABLE |
+                                   SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (startup_settings.borderless_window) {
+        window_flags |= SDL_WINDOW_BORDERLESS;
+    }
     SDL_Window* window = SDL_CreateWindow("MyCDs", 1460, 532, window_flags);
     if (!window) {
         std::cerr << "Failed to create SDL window: " << SDL_GetError() << '\n';
@@ -160,6 +197,16 @@ int main(int argc, char* argv[]) {
         window,
         mycds::gui::compute_min_window_width(),
         mycds::gui::compute_min_window_height());
+
+    const char* video_driver = SDL_GetCurrentVideoDriver();
+    BorderlessHitTestState hit_test_state{
+        .is_wayland = (video_driver != nullptr && std::string_view(video_driver) == "wayland"),
+        .allow_drag = false,
+    };
+    bool current_borderless = startup_settings.borderless_window;
+    if (current_borderless) {
+        SDL_SetWindowHitTest(window, borderless_hit_test, &hit_test_state);
+    }
 
     SDL_GLContext gl_context = SDL_GL_CreateContext(window);
     if (!gl_context) {
@@ -215,8 +262,6 @@ int main(int argc, char* argv[]) {
     mycds::gui::CdDisplayModel display_model(controller_config);
     display_model.clear_disc();
 
-    const mycds::gui::AppSettings startup_settings =
-        mycds::gui::load_app_settings(mycds::gui::default_settings_path());
     display_model.set_app_settings(startup_settings);
     const mycds::gui::PersistentUiState startup_ui_state =
         mycds::gui::load_ui_state(mycds::gui::default_ui_state_path());
@@ -260,6 +305,12 @@ int main(int argc, char* argv[]) {
     SDL_GL_SetSwapInterval(1);
 
     bool had_active_item_last_frame = false;
+    bool borderless_drag_candidate = false;
+    bool borderless_dragging = false;
+    float drag_start_global_x = 0.0f;
+    float drag_start_global_y = 0.0f;
+    int drag_start_win_x = 0;
+    int drag_start_win_y = 0;
     Uint64 last_user_activity_ticks = SDL_GetTicks();
     constexpr Uint64 kInteractiveGracePeriodMs = 250;
 
@@ -351,6 +402,20 @@ int main(int argc, char* argv[]) {
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
             SDL_Delay(50);
             continue;
+        }
+
+        const bool desired_borderless = display_model.app_settings().borderless_window;
+        if (desired_borderless != current_borderless) {
+            current_borderless = desired_borderless;
+            SDL_SetWindowBordered(window, !current_borderless);
+            SDL_SetWindowHitTest(window,
+                                 current_borderless ? borderless_hit_test : nullptr,
+                                 current_borderless ? &hit_test_state : nullptr);
+            if (!current_borderless) {
+                borderless_drag_candidate = false;
+                borderless_dragging = false;
+            }
+            mycds::gui::GetBrushedMetal().InvalidateCache();
         }
 
         // Start the Dear ImGui frame
@@ -554,9 +619,83 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        if (current_borderless && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED)) {
+            ImDrawList* draw_list = ImGui::GetWindowDrawList();
+            const float right = viewport->WorkPos.x + viewport->WorkSize.x;
+            const float bottom = viewport->WorkPos.y + viewport->WorkSize.y;
+            for (int i = 0; i < 3; ++i) {
+                const float offset = 4.0f + static_cast<float>(i) * 4.5f;
+                draw_list->AddLine(
+                    ImVec2(right - offset - 2.0f, bottom - 2.0f),
+                    ImVec2(right - 2.0f, bottom - offset - 2.0f),
+                    IM_COL32(10, 12, 14, 180), 1.0f);
+                draw_list->AddLine(
+                    ImVec2(right - offset - 1.0f, bottom - 2.0f),
+                    ImVec2(right - 2.0f, bottom - offset - 1.0f),
+                    IM_COL32(130, 138, 150, 110), 1.0f);
+            }
+        }
+
         ImGui::End();
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
+
+        const bool can_window_interact =
+            current_borderless &&
+            !ImGui::IsAnyItemHovered() &&
+            !ImGui::IsAnyItemActive() &&
+            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+        hit_test_state.allow_drag = can_window_interact;
+
+        if (current_borderless && !hit_test_state.is_wayland) {
+            const ImVec2 mouse_pos = ImGui::GetMousePos();
+            const int local_x = static_cast<int>(mouse_pos.x - viewport->WorkPos.x);
+            const int local_y = static_cast<int>(mouse_pos.y - viewport->WorkPos.y);
+            const bool in_resize_corner = is_in_bottom_right_resize_corner(window, local_x, local_y);
+            const bool window_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
+
+            if (can_window_interact && window_hovered && !in_resize_corner &&
+                ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                borderless_drag_candidate = false;
+                borderless_dragging = false;
+                if (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) {
+                    SDL_RestoreWindow(window);
+                } else {
+                    SDL_MaximizeWindow(window);
+                }
+            } else {
+                if (can_window_interact && window_hovered && !in_resize_corner &&
+                    ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+                    !(SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED)) {
+                    borderless_drag_candidate = true;
+                    borderless_dragging = false;
+                    SDL_GetGlobalMouseState(&drag_start_global_x, &drag_start_global_y);
+                    SDL_GetWindowPosition(window, &drag_start_win_x, &drag_start_win_y);
+                }
+
+                if (borderless_drag_candidate) {
+                    float gx = 0.0f;
+                    float gy = 0.0f;
+                    const SDL_MouseButtonFlags buttons = SDL_GetGlobalMouseState(&gx, &gy);
+                    if ((buttons & SDL_BUTTON_LMASK) == 0) {
+                        borderless_drag_candidate = false;
+                        borderless_dragging = false;
+                    } else {
+                        const float dx = gx - drag_start_global_x;
+                        const float dy = gy - drag_start_global_y;
+                        if (!borderless_dragging && (dx * dx + dy * dy >= 9.0f)) {
+                            borderless_dragging = true;
+                        }
+                        if (borderless_dragging) {
+                            SDL_SetWindowPosition(
+                                window,
+                                drag_start_win_x + static_cast<int>(std::lround(dx)),
+                                drag_start_win_y + static_cast<int>(std::lround(dy)));
+                        }
+                    }
+                }
+            }
+        }
 
         had_active_item_last_frame = ImGui::IsAnyItemActive();
 

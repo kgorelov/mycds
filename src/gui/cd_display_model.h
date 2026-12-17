@@ -80,6 +80,7 @@ struct AppSettings {
     LayoutMode layout_mode{LayoutMode::Dynamic};
     bool show_playlist{true};
     bool show_cd_cover{true};
+    bool borderless_window{false};
     FileBrowserViewMode file_browser_view{FileBrowserViewMode::List};
     LibraryViewMode library_view{LibraryViewMode::List};
 };

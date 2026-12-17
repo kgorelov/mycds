@@ -1925,6 +1925,12 @@ void RenderInterfaceSettingsTab(AppSettings& settings, bool& changed) {
     ImGui::TextDisabled("    Display the square CD cover under controls in horizontal layout when room allows.");
     ImGui::Spacing();
 
+    if (ImGui::Checkbox("Borderless window", &settings.borderless_window)) {
+        changed = true;
+    }
+    ImGui::TextDisabled("    Hide title bar and borders; drag to move, double-click to maximize, drag bottom-right corner to resize.");
+    ImGui::Spacing();
+
     const char* browser_view_items[] = {"List", "Icons"};
     int browser_view_idx = (settings.file_browser_view == FileBrowserViewMode::Icons) ? 1 : 0;
     ImGui::SetNextItemWidth(220.0f);
