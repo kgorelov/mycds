@@ -101,14 +101,15 @@ public:
     [[nodiscard]] std::vector<const LibraryEntry*> filtered_entries() const;
 
     void set_selected_index(std::size_t index);
-    [[nodiscard]] std::size_t selected_index() const;
+    void clear_selection();
+    [[nodiscard]] std::optional<std::size_t> selected_index() const;
 
 private:
     std::vector<LibraryEntry> entries_{};
     std::string search_query_{};
     std::string genre_filter_{};
     LibrarySortMode sort_mode_{LibrarySortMode::Relevance};
-    std::size_t selected_index_{0};
+    std::optional<std::size_t> selected_index_{};
 };
 
 // -----------------------------------------------------------------------------

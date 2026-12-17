@@ -400,7 +400,11 @@ LibraryCatalogState::LibraryCatalogState(std::vector<LibraryEntry> entries)
 
 void LibraryCatalogState::set_search_query(const std::string& query) {
     search_query_ = query;
-    selected_index_ = 0;
+    if (search_query_.empty()) {
+        selected_index_.reset();
+    } else {
+        selected_index_ = 0;
+    }
 }
 
 const std::string& LibraryCatalogState::search_query() const {
@@ -409,7 +413,11 @@ const std::string& LibraryCatalogState::search_query() const {
 
 void LibraryCatalogState::set_genre_filter(const std::string& genre) {
     genre_filter_ = genre;
-    selected_index_ = 0;
+    if (search_query_.empty()) {
+        selected_index_.reset();
+    } else {
+        selected_index_ = 0;
+    }
 }
 
 const std::string& LibraryCatalogState::genre_filter() const {
@@ -418,7 +426,11 @@ const std::string& LibraryCatalogState::genre_filter() const {
 
 void LibraryCatalogState::set_sort_mode(LibrarySortMode mode) {
     sort_mode_ = mode;
-    selected_index_ = 0;
+    if (search_query_.empty()) {
+        selected_index_.reset();
+    } else {
+        selected_index_ = 0;
+    }
 }
 
 LibrarySortMode LibraryCatalogState::sort_mode() const {
@@ -498,7 +510,11 @@ void LibraryCatalogState::set_selected_index(std::size_t index) {
     selected_index_ = index;
 }
 
-std::size_t LibraryCatalogState::selected_index() const {
+void LibraryCatalogState::clear_selection() {
+    selected_index_.reset();
+}
+
+std::optional<std::size_t> LibraryCatalogState::selected_index() const {
     return selected_index_;
 }
 

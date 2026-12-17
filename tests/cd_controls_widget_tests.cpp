@@ -269,8 +269,12 @@ TEST_F(CdControlsWidgetTest, LibraryScreenFocusesSearchAndSupportsUpDownEnter) {
     render_frame();
     EXPECT_TRUE(ImGui::GetIO().WantTextInput);
 
-    // Frame 4: press Down arrow to move from index 0 (Dark Side) to index 1 (Abbey Road)
+    // Frame 4: press Down arrow to select index 0 (Dark Side), then Down again to move to index 1 (Abbey Road)
     // Search bar must retain text input focus!
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_DownArrow, true);
+    render_frame();
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_DownArrow, false);
+    render_frame();
     ImGui::GetIO().AddKeyEvent(ImGuiKey_DownArrow, true);
     render_frame();
     ImGui::GetIO().AddKeyEvent(ImGuiKey_DownArrow, false);
@@ -469,10 +473,12 @@ TEST(CdDriveEnumerationTests, EnumerateDrivesDoesNotThrow) {
 
 TEST(LibraryCatalogStateTests, SearchFilterAndSortWorkDeterministically) {
     LibraryCatalogState lib;
+    EXPECT_FALSE(lib.selected_index().has_value());
     EXPECT_GE(lib.filtered_entries().size(), 5u);
 
     // Search by track title
     lib.set_search_query("Get Lucky");
+    EXPECT_EQ(lib.selected_index(), 0u);
     auto res = lib.filtered_entries();
     ASSERT_EQ(res.size(), 1u);
     EXPECT_EQ(res[0]->album, "Random Access Memories");
@@ -493,6 +499,7 @@ TEST(LibraryCatalogStateTests, SearchFilterAndSortWorkDeterministically) {
 
     // Clear search and filter by genre + sort by recently added
     lib.set_search_query("");
+    EXPECT_FALSE(lib.selected_index().has_value());
     lib.set_genre_filter("Rock");
     lib.set_sort_mode(LibrarySortMode::RecentlyAdded);
     res = lib.filtered_entries();

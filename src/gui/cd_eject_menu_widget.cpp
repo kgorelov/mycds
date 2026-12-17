@@ -1356,14 +1356,17 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
         !ImGui::GetIO().KeyCtrl &&
         ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
-        const std::size_t current_idx = std::min(library.selected_index(), matches.size() - 1);
+        const std::optional<std::size_t> sel = library.selected_index();
+        const std::size_t current_idx = sel.has_value()
+            ? std::min(*sel, matches.size() - 1)
+            : 0;
         if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
-            library.set_selected_index(current_idx > 0 ? current_idx - 1 : 0);
+            library.set_selected_index(sel.has_value() && current_idx > 0 ? current_idx - 1 : 0);
             scroll_to_selection = true;
         } else if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
-            library.set_selected_index(std::min(current_idx + 1, matches.size() - 1));
+            library.set_selected_index(sel.has_value() ? std::min(current_idx + 1, matches.size() - 1) : 0);
             scroll_to_selection = true;
-        } else if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {
+        } else if (sel.has_value() && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))) {
             load_library_entry(*matches[current_idx]);
         }
     }
@@ -1401,7 +1404,13 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
     const float vertical_tracks_h =
         2.0f * style.WindowPadding.y + kVerticalTrackListLines * (line_h + list_gap_y);
     const float split_albums_h = avail_body_h - list_gap_y - vertical_tracks_h;
-    const bool show_track_list = !use_vertical_layout || (split_albums_h >= min_album_row_h);
+    const LibraryEntry* selected_entry =
+        (!matches.empty() && library.selected_index().has_value() && *library.selected_index() < matches.size())
+        ? matches[*library.selected_index()]
+        : nullptr;
+    const bool show_track_list =
+        (selected_entry != nullptr) &&
+        (!use_vertical_layout || (split_albums_h >= min_album_row_h));
 
     const float total_body_h = std::max(
         (use_vertical_layout && show_track_list) ? 210.0f : 140.0f,
@@ -1419,7 +1428,9 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
     const float tracks_w = use_vertical_layout
         ? 0.0f
         : std::min(max_horiz_tracks_w, std::max(200.0f, avail_w - item_gap_x - default_horiz_albums_w));
-    const float albums_w = use_vertical_layout ? 0.0f : (avail_w - item_gap_x - tracks_w);
+    const float albums_w = (use_vertical_layout || !show_track_list)
+        ? 0.0f
+        : (avail_w - item_gap_x - tracks_w);
 
     // Matching albums list or cover grid
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.08f, 0.90f));
@@ -1449,7 +1460,8 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
 
             for (std::size_t i = 0; i < matches.size(); ++i) {
                 const auto* entry = matches[i];
-                const bool is_selected = (library.selected_index() == i);
+                const bool is_selected =
+                    library.selected_index().has_value() && (*library.selected_index() == i);
                 const int col = static_cast<int>(i) % cover_cols;
                 const int row = static_cast<int>(i) / cover_cols;
 
@@ -1545,7 +1557,8 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
             const ImU32 text_col = ImGui::GetColorU32(ImGuiCol_Text);
             for (std::size_t i = 0; i < matches.size(); ++i) {
                 const auto* entry = matches[i];
-                const bool is_selected = (library.selected_index() == i);
+                const bool is_selected =
+                    library.selected_index().has_value() && (*library.selected_index() == i);
                 ImGui::PushID(static_cast<int>(i));
                 if (ImGui::Selectable("##LibAlbumRow", is_selected, ImGuiSelectableFlags_AllowDoubleClick)) {
                     library.set_selected_index(i);
@@ -1570,8 +1583,9 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
     }
     ImGui::EndChild();
 
-    const LibraryEntry* selected_entry = (!matches.empty() && library.selected_index() < matches.size())
-        ? matches[library.selected_index()]
+    selected_entry =
+        (!matches.empty() && library.selected_index().has_value() && *library.selected_index() < matches.size())
+        ? matches[*library.selected_index()]
         : nullptr;
 
     if (show_track_list) {
