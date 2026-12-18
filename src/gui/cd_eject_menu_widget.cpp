@@ -140,40 +140,59 @@ void DrawCdRomDriveIcon(ImDrawList* draw_list, const ImVec2& center,
         return;
     }
 
+    const bool light = IsLightTheme();
+    const auto& pal = GetThemePalette();
+
     // Large optical disc positioned above/entering the drive bezel
     const ImVec2 disc_center(center.x, center.y - 10.0f);
     constexpr float kDiscRadius = 38.0f;
 
     if (has_disc) {
-        const ImU32 disc_fill = is_selected
-            ? IM_COL32(36, 56, 68, 245)
-            : (hovered ? IM_COL32(44, 54, 66, 240) : IM_COL32(36, 42, 52, 235));
-        const ImU32 disc_rim = is_selected ? kColCyanGlowCore : (hovered ? kColCyanBright : IM_COL32(0, 195, 230, 210));
+        const ImU32 disc_fill = light
+            ? (is_selected ? IM_COL32(204, 226, 248, 250)
+                           : (hovered ? IM_COL32(220, 232, 246, 248) : IM_COL32(228, 236, 245, 245)))
+            : (is_selected ? IM_COL32(36, 56, 68, 245)
+                           : (hovered ? IM_COL32(44, 54, 66, 240) : IM_COL32(36, 42, 52, 235)));
+        const ImU32 disc_rim = is_selected
+            ? pal.accent_glow_core
+            : (hovered ? pal.accent_bright
+                       : (light ? IM_COL32(60, 135, 215, 220) : IM_COL32(0, 195, 230, 210)));
 
         draw_list->AddCircleFilled(disc_center, kDiscRadius, disc_fill, 48);
 
         // Specular sheen lines across the optical surface
-        const ImU32 sheen_col = is_selected ? IM_COL32(160, 245, 255, 70) : IM_COL32(140, 225, 245, 45);
+        const ImU32 sheen_col = light
+            ? IM_COL32(255, 255, 255, 160)
+            : (is_selected ? IM_COL32(160, 245, 255, 70) : IM_COL32(140, 225, 245, 45));
         draw_list->AddLine(ImVec2(disc_center.x - 24.0f, disc_center.y - 22.0f),
                            ImVec2(disc_center.x - 8.0f, disc_center.y - 7.0f), sheen_col, 5.0f);
         draw_list->AddLine(ImVec2(disc_center.x + 8.0f, disc_center.y + 7.0f),
                            ImVec2(disc_center.x + 24.0f, disc_center.y + 22.0f), sheen_col, 5.0f);
 
         draw_list->AddCircle(disc_center, kDiscRadius, disc_rim, 48, is_selected ? 2.0f : 1.6f);
-        draw_list->AddCircle(disc_center, kDiscRadius * 0.68f, IM_COL32(0, 185, 220, 85), 36, 1.0f);
-        draw_list->AddCircle(disc_center, kDiscRadius * 0.34f, IM_COL32(130, 215, 235, 160), 28, 1.2f);
+        draw_list->AddCircle(disc_center, kDiscRadius * 0.68f,
+                             light ? IM_COL32(90, 155, 220, 120) : IM_COL32(0, 185, 220, 85), 36, 1.0f);
+        draw_list->AddCircle(disc_center, kDiscRadius * 0.34f,
+                             light ? IM_COL32(65, 135, 210, 175) : IM_COL32(130, 215, 235, 160), 28, 1.2f);
     } else {
         // Dimmed/ghosted disc silhouette for empty drives
-        draw_list->AddCircleFilled(disc_center, kDiscRadius, IM_COL32(22, 25, 30, 185), 48);
-        draw_list->AddCircle(disc_center, kDiscRadius, IM_COL32(82, 90, 104, 130), 48, 1.4f);
-        draw_list->AddCircle(disc_center, kDiscRadius * 0.68f, IM_COL32(65, 72, 84, 70), 36, 1.0f);
-        draw_list->AddCircle(disc_center, kDiscRadius * 0.34f, IM_COL32(82, 90, 104, 110), 28, 1.1f);
+        draw_list->AddCircleFilled(disc_center, kDiscRadius,
+                                   light ? IM_COL32(216, 222, 232, 195) : IM_COL32(22, 25, 30, 185), 48);
+        draw_list->AddCircle(disc_center, kDiscRadius,
+                             light ? IM_COL32(142, 152, 168, 170) : IM_COL32(82, 90, 104, 130), 48, 1.4f);
+        draw_list->AddCircle(disc_center, kDiscRadius * 0.68f,
+                             light ? IM_COL32(158, 168, 182, 120) : IM_COL32(65, 72, 84, 70), 36, 1.0f);
+        draw_list->AddCircle(disc_center, kDiscRadius * 0.34f,
+                             light ? IM_COL32(142, 152, 168, 145) : IM_COL32(82, 90, 104, 110), 28, 1.1f);
     }
 
     // Center spindle hole
-    draw_list->AddCircleFilled(disc_center, kDiscRadius * 0.14f, kColSocketBg, 20);
+    draw_list->AddCircleFilled(disc_center, kDiscRadius * 0.14f, pal.socket_bg, 20);
     draw_list->AddCircle(disc_center, kDiscRadius * 0.14f,
-                         has_disc ? IM_COL32(130, 220, 240, 180) : IM_COL32(85, 92, 104, 140), 20, 1.1f);
+                         has_disc
+                             ? (light ? IM_COL32(70, 140, 215, 200) : IM_COL32(130, 220, 240, 180))
+                             : (light ? IM_COL32(135, 144, 158, 165) : IM_COL32(85, 92, 104, 140)),
+                         20, 1.1f);
 
     // Optical drive front bezel / tray unit overlapping the bottom of the disc
     const ImVec2 drive_min(center.x - 46.0f, center.y + 20.0f);
@@ -186,7 +205,7 @@ void DrawCdRomDriveIcon(ImDrawList* draw_list, const ImVec2& center,
     // Recessed disc tray slot
     draw_list->AddRectFilled(ImVec2(drive_min.x + 8.0f, drive_min.y + 6.0f),
                              ImVec2(drive_max.x - 8.0f, drive_min.y + 10.0f),
-                             IM_COL32(10, 12, 15, 255), 1.5f);
+                             light ? IM_COL32(64, 70, 82, 255) : IM_COL32(10, 12, 15, 255), 1.5f);
 
     // Drive status LED on bottom-left of bezel
     const ImVec2 led_pos(drive_min.x + 13.0f, drive_max.y - 7.0f);
@@ -200,8 +219,10 @@ void DrawCdRomDriveIcon(ImDrawList* draw_list, const ImVec2& center,
     // Small eject button detail on bottom-right of bezel
     const ImVec2 ej_min(drive_max.x - 19.0f, drive_max.y - 9.0f);
     const ImVec2 ej_max(drive_max.x - 9.0f, drive_max.y - 5.0f);
-    draw_list->AddRectFilled(ej_min, ej_max, IM_COL32(44, 48, 56, 255), 1.0f);
-    draw_list->AddRect(ej_min, ej_max, IM_COL32(120, 128, 142, 160), 1.0f);
+    draw_list->AddRectFilled(ej_min, ej_max,
+                             light ? IM_COL32(174, 180, 192, 255) : IM_COL32(44, 48, 56, 255), 1.0f);
+    draw_list->AddRect(ej_min, ej_max,
+                       light ? IM_COL32(115, 124, 138, 200) : IM_COL32(120, 128, 142, 160), 1.0f);
 }
 
 void RenderCdLoadScreen(CdDisplayModel& model) {
@@ -321,15 +342,21 @@ void RenderCdLoadScreen(CdDisplayModel& model) {
                 }
 
                 // Card background and selection frame
-                const ImU32 card_bg = is_selected
-                    ? IM_COL32(20, 30, 38, 240)
-                    : (hovered ? IM_COL32(24, 28, 34, 230) : IM_COL32(16, 18, 22, 220));
+                const bool light = IsLightTheme();
+                const auto& pal = GetThemePalette();
+                const ImU32 card_bg = light
+                    ? (is_selected ? IM_COL32(218, 234, 252, 245)
+                                   : (hovered ? IM_COL32(236, 241, 248, 245) : IM_COL32(246, 248, 252, 240)))
+                    : (is_selected ? IM_COL32(20, 30, 38, 240)
+                                   : (hovered ? IM_COL32(24, 28, 34, 230) : IM_COL32(16, 18, 22, 220)));
                 draw_list->AddRectFilled(card_min, card_max, card_bg, 6.0f);
 
                 if (is_selected) {
-                    DrawDiffusedRectOutline(draw_list, card_min, card_max, 6.0f, kColCyanBright, 1.5f, true);
+                    DrawDiffusedRectOutline(draw_list, card_min, card_max, 6.0f, pal.accent_bright, 1.5f, true);
                 } else {
-                    const ImU32 border_col = hovered ? IM_COL32(95, 115, 135, 180) : IM_COL32(48, 52, 60, 160);
+                    const ImU32 border_col = light
+                        ? (hovered ? IM_COL32(85, 145, 220, 210) : IM_COL32(174, 182, 196, 200))
+                        : (hovered ? IM_COL32(95, 115, 135, 180) : IM_COL32(48, 52, 60, 160));
                     draw_list->AddRect(card_min, card_max, border_col, 6.0f, 0, 1.0f);
                 }
 
@@ -342,8 +369,8 @@ void RenderCdLoadScreen(CdDisplayModel& model) {
                 const float text_box_w = kCardWidth - 20.0f;
 
                 const ImU32 dev_col = is_selected
-                    ? GetThemePalette().accent_glow_core
-                    : (IsLightTheme() ? IM_COL32(28, 34, 46, 255) : IM_COL32(226, 232, 242, 255));
+                    ? pal.accent_glow_core
+                    : (light ? IM_COL32(28, 34, 46, 255) : IM_COL32(226, 232, 242, 255));
                 DrawCenteredText(draw_list, font, base_font_sz * 1.08f,
                                  text_box_x, text_box_w, card_min.y + 116.0f,
                                  dev_col, drv.devicePath);
@@ -358,7 +385,8 @@ void RenderCdLoadScreen(CdDisplayModel& model) {
                 if (!hw_name.empty()) {
                     DrawCenteredText(draw_list, font, base_font_sz * 0.90f,
                                      text_box_x, text_box_w, card_min.y + 138.0f,
-                                     IM_COL32(150, 160, 175, 230), hw_name);
+                                     light ? IM_COL32(78, 88, 104, 235) : IM_COL32(150, 160, 175, 230),
+                                     hw_name);
                 }
 
                 if (drv.hasDisc) {
@@ -368,11 +396,13 @@ void RenderCdLoadScreen(CdDisplayModel& model) {
                                   drv.trackCount, dur.c_str());
                     DrawCenteredText(draw_list, font, base_font_sz * 0.92f,
                                      text_box_x, text_box_w, card_min.y + 159.0f,
-                                     IM_COL32(64, 230, 102, 255), disc_summary);
+                                     light ? IM_COL32(16, 140, 62, 255) : IM_COL32(64, 230, 102, 255),
+                                     disc_summary);
                 } else {
                     DrawCenteredText(draw_list, font, base_font_sz * 0.90f,
                                      text_box_x, text_box_w, card_min.y + 159.0f,
-                                     IM_COL32(130, 138, 150, 220), drv.statusText);
+                                     light ? IM_COL32(96, 106, 122, 225) : IM_COL32(130, 138, 150, 220),
+                                     drv.statusText);
                 }
 
                 if (hovered) {
@@ -695,13 +725,22 @@ void DrawBrowserEntryIcon(ImDrawList* draw_list, const ImVec2& center,
         return;
     }
 
+    const bool light = IsLightTheme();
+    const auto& pal = GetThemePalette();
+
     if (is_parent || is_dir) {
-        const ImU32 fill_col = is_parent
-            ? IM_COL32(36, 52, 66, 235)
-            : IM_COL32(62, 50, 24, 235);
-        const ImU32 rim_col = is_parent
-            ? (is_selected ? kColCyanGlowCore : IM_COL32(100, 200, 235, 220))
-            : (is_selected ? kColCyanGlowCore : (hovered ? IM_COL32(250, 205, 95, 240) : IM_COL32(230, 180, 72, 220)));
+        const ImU32 fill_col = light
+            ? (is_parent ? IM_COL32(198, 222, 246, 245) : IM_COL32(248, 222, 152, 245))
+            : (is_parent ? IM_COL32(36, 52, 66, 235) : IM_COL32(62, 50, 24, 235));
+        const ImU32 rim_col = light
+            ? (is_parent
+                ? (is_selected ? pal.accent_glow_core : IM_COL32(48, 128, 210, 235))
+                : (is_selected ? pal.accent_glow_core
+                               : (hovered ? IM_COL32(185, 130, 24, 255) : IM_COL32(168, 118, 28, 235))))
+            : (is_parent
+                ? (is_selected ? kColCyanGlowCore : IM_COL32(100, 200, 235, 220))
+                : (is_selected ? kColCyanGlowCore
+                               : (hovered ? IM_COL32(250, 205, 95, 240) : IM_COL32(230, 180, 72, 220))));
 
         // Folder tab + body
         const ImVec2 tab_min(center.x - 24.0f, center.y - 18.0f);
@@ -729,31 +768,42 @@ void DrawBrowserEntryIcon(ImDrawList* draw_list, const ImVec2& center,
     if (is_image) {
         // Optical disc icon for .cue / .toc images
         constexpr float kR = 22.0f;
-        const ImU32 rim = is_selected ? kColCyanGlowCore : (hovered ? kColCyanBright : IM_COL32(0, 200, 235, 220));
-        draw_list->AddCircleFilled(center, kR, IM_COL32(30, 48, 60, 240), 36);
+        const ImU32 rim = is_selected
+            ? pal.accent_glow_core
+            : (hovered ? pal.accent_bright
+                       : (light ? IM_COL32(48, 128, 210, 235) : IM_COL32(0, 200, 235, 220)));
+        draw_list->AddCircleFilled(center, kR,
+                                   light ? IM_COL32(220, 232, 246, 248) : IM_COL32(30, 48, 60, 240), 36);
+        const ImU32 sheen_col = light ? IM_COL32(255, 255, 255, 160) : IM_COL32(150, 240, 255, 65);
         draw_list->AddLine(ImVec2(center.x - 13.0f, center.y - 12.0f),
-                           ImVec2(center.x - 4.0f, center.y - 4.0f), IM_COL32(150, 240, 255, 65), 3.5f);
+                           ImVec2(center.x - 4.0f, center.y - 4.0f), sheen_col, 3.5f);
         draw_list->AddLine(ImVec2(center.x + 4.0f, center.y + 4.0f),
-                           ImVec2(center.x + 13.0f, center.y + 12.0f), IM_COL32(150, 240, 255, 65), 3.5f);
+                           ImVec2(center.x + 13.0f, center.y + 12.0f), sheen_col, 3.5f);
         draw_list->AddCircle(center, kR, rim, 36, is_selected ? 2.0f : 1.6f);
-        draw_list->AddCircle(center, kR * 0.65f, IM_COL32(0, 180, 215, 90), 28, 1.0f);
-        draw_list->AddCircle(center, kR * 0.32f, IM_COL32(140, 220, 240, 170), 20, 1.1f);
-        draw_list->AddCircleFilled(center, kR * 0.14f, kColSocketBg, 16);
+        draw_list->AddCircle(center, kR * 0.65f,
+                             light ? IM_COL32(80, 148, 218, 130) : IM_COL32(0, 180, 215, 90), 28, 1.0f);
+        draw_list->AddCircle(center, kR * 0.32f,
+                             light ? IM_COL32(60, 130, 205, 185) : IM_COL32(140, 220, 240, 170), 20, 1.1f);
+        draw_list->AddCircleFilled(center, kR * 0.14f, pal.socket_bg, 16);
         return;
     }
 
     // Generic file document icon with folded corner
     const ImVec2 doc_min(center.x - 16.0f, center.y - 21.0f);
     const ImVec2 doc_max(center.x + 16.0f, center.y + 21.0f);
-    const ImU32 rim = is_selected ? kColCyanGlowCore : IM_COL32(130, 140, 155, 190);
-    draw_list->AddRectFilled(doc_min, doc_max, IM_COL32(28, 32, 38, 225), 3.0f);
+    const ImU32 rim = is_selected
+        ? pal.accent_glow_core
+        : (light ? IM_COL32(118, 128, 144, 220) : IM_COL32(130, 140, 155, 190));
+    const ImU32 doc_line_col = light ? IM_COL32(138, 148, 164, 200) : IM_COL32(120, 130, 145, 150);
+    draw_list->AddRectFilled(doc_min, doc_max,
+                             light ? IM_COL32(236, 240, 247, 245) : IM_COL32(28, 32, 38, 225), 3.0f);
     draw_list->AddRect(doc_min, doc_max, rim, 3.0f, 0, is_selected ? 1.8f : 1.3f);
     draw_list->AddLine(ImVec2(doc_min.x + 6.0f, center.y - 6.0f),
-                     ImVec2(doc_max.x - 6.0f, center.y - 6.0f), IM_COL32(120, 130, 145, 150), 1.4f);
+                     ImVec2(doc_max.x - 6.0f, center.y - 6.0f), doc_line_col, 1.4f);
     draw_list->AddLine(ImVec2(doc_min.x + 6.0f, center.y + 1.0f),
-                     ImVec2(doc_max.x - 6.0f, center.y + 1.0f), IM_COL32(120, 130, 145, 150), 1.4f);
+                     ImVec2(doc_max.x - 6.0f, center.y + 1.0f), doc_line_col, 1.4f);
     draw_list->AddLine(ImVec2(doc_min.x + 6.0f, center.y + 8.0f),
-                     ImVec2(doc_max.x - 10.0f, center.y + 8.0f), IM_COL32(120, 130, 145, 150), 1.4f);
+                     ImVec2(doc_max.x - 10.0f, center.y + 8.0f), doc_line_col, 1.4f);
 }
 
 void RenderImageFileScreen(CdDisplayModel& model, bool just_entered) {
@@ -1096,16 +1146,21 @@ void RenderImageFileScreen(CdDisplayModel& model, bool just_entered) {
                     ImGui::SetScrollHereY(0.5f);
                 }
 
-                const ImU32 card_bg = is_selected
-                    ? IM_COL32(20, 30, 38, 240)
-                    : (hovered ? IM_COL32(24, 28, 34, 230) : IM_COL32(16, 18, 22, 210));
+                const bool light = IsLightTheme();
+                const auto& pal = GetThemePalette();
+                const ImU32 card_bg = light
+                    ? (is_selected ? IM_COL32(218, 234, 252, 245)
+                                   : (hovered ? IM_COL32(236, 241, 248, 245) : IM_COL32(246, 248, 252, 240)))
+                    : (is_selected ? IM_COL32(20, 30, 38, 240)
+                                   : (hovered ? IM_COL32(24, 28, 34, 230) : IM_COL32(16, 18, 22, 210)));
                 draw_list->AddRectFilled(card_min, card_max, card_bg, 6.0f);
                 if (is_selected) {
-                    DrawDiffusedRectOutline(draw_list, card_min, card_max, 6.0f, kColCyanBright, 1.5f, true);
+                    DrawDiffusedRectOutline(draw_list, card_min, card_max, 6.0f, pal.accent_bright, 1.5f, true);
                 } else {
-                    draw_list->AddRect(card_min, card_max,
-                                       hovered ? IM_COL32(95, 115, 135, 180) : IM_COL32(46, 50, 58, 150),
-                                       6.0f, 0, 1.0f);
+                    const ImU32 border_col = light
+                        ? (hovered ? IM_COL32(85, 145, 220, 210) : IM_COL32(174, 182, 196, 190))
+                        : (hovered ? IM_COL32(95, 115, 135, 180) : IM_COL32(46, 50, 58, 150));
+                    draw_list->AddRect(card_min, card_max, border_col, 6.0f, 0, 1.0f);
                 }
 
                 const bool is_dir = is_parent_item || entries[entry_idx].isDirectory;
@@ -1118,8 +1173,10 @@ void RenderImageFileScreen(CdDisplayModel& model, bool just_entered) {
 
                 const std::string& label = is_parent_item ? std::string("..") : entries[entry_idx].name;
                 const ImU32 name_col = is_selected
-                    ? kColCyanGlowCore
-                    : (is_img ? IM_COL32(140, 235, 255, 255) : IM_COL32(224, 230, 240, 255));
+                    ? pal.accent_glow_core
+                    : (light
+                        ? (is_img ? IM_COL32(12, 86, 196, 255) : IM_COL32(26, 32, 44, 255))
+                        : (is_img ? IM_COL32(140, 235, 255, 255) : IM_COL32(224, 230, 240, 255)));
                 DrawCenteredText(draw_list, font, font_sz,
                                  card_min.x + 8.0f, kCardW - 16.0f, card_min.y + 78.0f,
                                  name_col, label);
@@ -1129,7 +1186,7 @@ void RenderImageFileScreen(CdDisplayModel& model, bool just_entered) {
                     : (is_dir ? "Folder" : FormatFileSize(entries[entry_idx].fileSize));
                 DrawCenteredText(draw_list, font, font_sz * 0.78f,
                                  card_min.x + 8.0f, kCardW - 16.0f, card_min.y + 101.0f,
-                                 IM_COL32(140, 150, 165, 215), sub);
+                                 light ? IM_COL32(86, 96, 112, 230) : IM_COL32(140, 150, 165, 215), sub);
 
                 if (hovered) {
                     ImGui::SetTooltip("%s", label.c_str());
@@ -1145,7 +1202,9 @@ void RenderImageFileScreen(CdDisplayModel& model, bool just_entered) {
             if (has_parent) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
-                ImGui::TextColored(ImVec4(0.45f, 0.85f, 1.0f, 1.0f), "[DIR]");
+                ImGui::TextColored(
+                    IsLightTheme() ? ImVec4(0.08f, 0.42f, 0.82f, 1.0f) : ImVec4(0.45f, 0.85f, 1.0f, 1.0f),
+                    "[DIR]");
 
                 ImGui::TableSetColumnIndex(1);
                 if (ImGui::Selectable("..", parent_selected,
@@ -1173,7 +1232,9 @@ void RenderImageFileScreen(CdDisplayModel& model, bool just_entered) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
                 if (entry.isDirectory) {
-                    ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.30f, 1.0f), "[DIR]");
+                    ImGui::TextColored(
+                        IsLightTheme() ? ImVec4(0.68f, 0.44f, 0.04f, 1.0f) : ImVec4(0.95f, 0.78f, 0.30f, 1.0f),
+                        "[DIR]");
                 } else if (FileBrowserState::is_supported_image_extension(entry.path)) {
                     ImGui::TextColored(EjectAccentColor(), "[IMG]");
                 } else {
@@ -1393,7 +1454,9 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
     }
 
     const std::string query_lower = ToLowerAscii(library.search_query());
-    constexpr ImU32 kMatchGreenCol = IM_COL32(64, 230, 115, 255);
+    const ImU32 kMatchGreenCol = IsLightTheme()
+        ? IM_COL32(12, 145, 62, 255)
+        : IM_COL32(64, 230, 115, 255);
     constexpr float kMinHorizontalSplitWidth = 680.0f;
     const bool use_vertical_layout = (avail_w < kMinHorizontalSplitWidth);
 
@@ -1516,21 +1579,24 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
                 }
 
                 // True 1:1 square CD case (cover art placeholder when no cover image is available)
+                const auto& pal = GetThemePalette();
                 const float case_x = card_min.x + (card_w - case_size) * 0.5f;
                 const ImVec2 case_min(case_x, card_min.y);
                 const ImVec2 case_max(case_x + case_size, card_min.y + case_size);
-                const ImU32 case_bg = is_selected
-                    ? IM_COL32(18, 28, 36, 255)
-                    : (hovered ? IM_COL32(20, 24, 30, 255) : IM_COL32(12, 15, 20, 255));
+                const ImU32 case_bg = light_theme
+                    ? (is_selected ? IM_COL32(226, 238, 252, 255)
+                                   : (hovered ? IM_COL32(236, 242, 250, 255) : IM_COL32(244, 246, 250, 255)))
+                    : (is_selected ? IM_COL32(18, 28, 36, 255)
+                                   : (hovered ? IM_COL32(20, 24, 30, 255) : IM_COL32(12, 15, 20, 255)));
                 dl->AddRectFilled(case_min, case_max, case_bg, 4.0f);
 
                 // Jewel case spine on the left
                 const float spine_w = std::max(10.0f, case_size * 0.075f);
                 dl->AddRectFilled(case_min, ImVec2(case_min.x + spine_w, case_max.y),
-                                  IM_COL32(24, 29, 36, 255), 3.0f);
+                                  light_theme ? IM_COL32(218, 224, 234, 255) : IM_COL32(24, 29, 36, 255), 3.0f);
                 dl->AddLine(ImVec2(case_min.x + spine_w, case_min.y + 1.0f),
                             ImVec2(case_min.x + spine_w, case_max.y - 1.0f),
-                            IM_COL32(70, 82, 96, 150), 1.0f);
+                            light_theme ? IM_COL32(168, 178, 194, 200) : IM_COL32(70, 82, 96, 150), 1.0f);
 
                 // CD disc inside the case
                 const ImVec2 disc_center(
@@ -1538,19 +1604,24 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
                     case_min.y + case_size * 0.5f
                 );
                 const float disc_r = (case_size - spine_w) * 0.38f;
-                dl->AddCircleFilled(disc_center, disc_r, IM_COL32(22, 34, 44, 240), 48);
-                dl->AddCircle(disc_center, disc_r, IM_COL32(0, 210, 240, 160), 48, 1.6f);
-                dl->AddCircle(disc_center, disc_r * 0.66f, IM_COL32(0, 160, 195, 85), 36, 1.0f);
-                dl->AddCircle(disc_center, disc_r * 0.28f, IM_COL32(0, 210, 240, 130), 28, 1.2f);
-                dl->AddCircleFilled(disc_center, disc_r * 0.13f, IM_COL32(12, 15, 20, 255));
+                dl->AddCircleFilled(disc_center, disc_r,
+                                    light_theme ? IM_COL32(224, 233, 245, 255) : IM_COL32(22, 34, 44, 240), 48);
+                dl->AddCircle(disc_center, disc_r,
+                              light_theme ? IM_COL32(55, 130, 215, 200) : IM_COL32(0, 210, 240, 160), 48, 1.6f);
+                dl->AddCircle(disc_center, disc_r * 0.66f,
+                              light_theme ? IM_COL32(110, 160, 215, 125) : IM_COL32(0, 160, 195, 85), 36, 1.0f);
+                dl->AddCircle(disc_center, disc_r * 0.28f,
+                              light_theme ? IM_COL32(70, 140, 215, 175) : IM_COL32(0, 210, 240, 130), 28, 1.2f);
+                dl->AddCircleFilled(disc_center, disc_r * 0.13f, case_bg);
 
                 // Selection / hover outline directly on the square CD case
                 if (is_selected) {
-                    DrawDiffusedRectOutline(dl, case_min, case_max, 4.0f, kColCyanBright, 1.5f, true);
+                    DrawDiffusedRectOutline(dl, case_min, case_max, 4.0f, pal.accent_bright, 1.5f, true);
                 } else {
-                    dl->AddRect(case_min, case_max,
-                                hovered ? IM_COL32(105, 130, 155, 200) : IM_COL32(65, 78, 95, 160),
-                                4.0f, 0, 1.2f);
+                    const ImU32 border_col = light_theme
+                        ? (hovered ? IM_COL32(85, 145, 220, 220) : IM_COL32(162, 172, 188, 200))
+                        : (hovered ? IM_COL32(105, 130, 155, 200) : IM_COL32(65, 78, 95, 160));
+                    dl->AddRect(case_min, case_max, border_col, 4.0f, 0, 1.2f);
                 }
 
                 // Disc info underneath the square case: album, group/artist, year & genre
@@ -1728,25 +1799,36 @@ void RenderDiskInfoScreen(CdDisplayModel& model) {
         const ImVec2 art_min(art_x, cursor_start.y);
         const ImVec2 art_max(art_x + art_size, art_min.y + art_size);
         ImDrawList* draw_list = ImGui::GetWindowDrawList();
+        const bool light = IsLightTheme();
+        const auto& pal = GetThemePalette();
+        const ImU32 cover_bg = light ? IM_COL32(244, 246, 250, 255) : IM_COL32(16, 18, 22, 255);
+        const ImU32 cover_border = light ? IM_COL32(150, 162, 180, 220) : IM_COL32(0, 180, 220, 140);
 
-        draw_list->AddRectFilled(art_min, art_max, IM_COL32(16, 18, 22, 255), 4.0f);
-        draw_list->AddRect(art_min, art_max, IM_COL32(0, 180, 220, 140), 4.0f, 0, 1.5f);
+        draw_list->AddRectFilled(art_min, art_max, cover_bg, 4.0f);
+        draw_list->AddRect(art_min, art_max, cover_border, 4.0f, 0, 1.5f);
 
         // Stylized CD jewel-case disc graphic scaled to the square cover frame
         const float disc_radius = std::max(36.0f, art_size * 0.34f);
         const ImVec2 disc_center(art_min.x + art_size * 0.5f, art_min.y + art_size * 0.5f);
-        draw_list->AddCircle(disc_center, disc_radius, IM_COL32(0, 210, 240, 140), 48, 1.8f);
-        draw_list->AddCircle(disc_center, disc_radius * 0.68f, IM_COL32(0, 160, 195, 70), 40, 1.0f);
-        draw_list->AddCircle(disc_center, disc_radius * 0.30f, IM_COL32(0, 210, 240, 120), 28, 1.3f);
-        draw_list->AddCircleFilled(disc_center, disc_radius * 0.14f, IM_COL32(12, 14, 18, 255));
+        if (light) {
+            draw_list->AddCircleFilled(disc_center, disc_radius, IM_COL32(224, 233, 245, 255), 48);
+        }
+        draw_list->AddCircle(disc_center, disc_radius,
+                             light ? IM_COL32(55, 130, 215, 200) : IM_COL32(0, 210, 240, 140), 48, 1.8f);
+        draw_list->AddCircle(disc_center, disc_radius * 0.68f,
+                             light ? IM_COL32(110, 160, 215, 125) : IM_COL32(0, 160, 195, 70), 40, 1.0f);
+        draw_list->AddCircle(disc_center, disc_radius * 0.30f,
+                             light ? IM_COL32(70, 140, 215, 175) : IM_COL32(0, 210, 240, 120), 28, 1.3f);
+        draw_list->AddCircleFilled(disc_center, disc_radius * 0.14f, cover_bg);
 
         char slot_badge[64];
         std::snprintf(slot_badge, sizeof(slot_badge), "%zu / %zu: %s",
                       inlay_idx + 1, slots.size(), active_slot.label.c_str());
         draw_list->PushClipRect(art_min, art_max, true);
-        draw_list->AddText(ImVec2(art_min.x + 12.0f, art_min.y + 10.0f), kColCyanBright, slot_badge);
+        draw_list->AddText(ImVec2(art_min.x + 12.0f, art_min.y + 10.0f), pal.accent_glow_core, slot_badge);
         draw_list->AddText(ImVec2(art_min.x + 12.0f, art_max.y - 28.0f),
-                           IM_COL32(170, 180, 195, 220), active_slot.subtitle.c_str());
+                           light ? IM_COL32(78, 88, 104, 235) : IM_COL32(170, 180, 195, 220),
+                           active_slot.subtitle.c_str());
         draw_list->PopClipRect();
 
         ImGui::Dummy(ImVec2(region_w, art_size + 8.0f));
@@ -2177,7 +2259,7 @@ void RenderEjectMenu(CdDisplayModel& model, const ImVec2& size) {
     const ImVec2 header_sz = ImGui::CalcTextSize(menu_header);
     draw_list->AddText(
         ImVec2(sidebar_min.x + (sidebar_width - header_sz.x) * 0.5f, sidebar_min.y + 12.0f),
-        IM_COL32(140, 150, 165, 200),
+        IsLightTheme() ? IM_COL32(62, 72, 88, 225) : IM_COL32(140, 150, 165, 200),
         menu_header
     );
 
@@ -2265,12 +2347,12 @@ void RenderEjectMenu(CdDisplayModel& model, const ImVec2& size) {
     draw_list->AddLine(
         ImVec2(sidebar_min.x + inner_pad_x, sep_y),
         ImVec2(sidebar_max.x - inner_pad_x, sep_y),
-        IM_COL32(28, 30, 35, 255), 1.5f
+        IsLightTheme() ? IM_COL32(142, 150, 164, 220) : IM_COL32(28, 30, 35, 255), 1.5f
     );
     draw_list->AddLine(
         ImVec2(sidebar_min.x + inner_pad_x, sep_y + 1.5f),
         ImVec2(sidebar_max.x - inner_pad_x, sep_y + 1.5f),
-        IM_COL32(75, 80, 90, 140), 1.0f
+        IsLightTheme() ? IM_COL32(244, 248, 255, 200) : IM_COL32(75, 80, 90, 140), 1.0f
     );
 
     const bool back_clicked = RenderHardwareNavButton(

@@ -638,16 +638,20 @@ int main(int argc, char* argv[]) {
             ImDrawList* draw_list = ImGui::GetWindowDrawList();
             const float right = viewport->WorkPos.x + viewport->WorkSize.x;
             const float bottom = viewport->WorkPos.y + viewport->WorkSize.y;
+            const ImU32 grip_dark = mycds::gui::IsLightTheme()
+                ? IM_COL32(95, 102, 116, 190) : IM_COL32(10, 12, 14, 180);
+            const ImU32 grip_light = mycds::gui::IsLightTheme()
+                ? IM_COL32(242, 246, 252, 180) : IM_COL32(130, 138, 150, 110);
             for (int i = 0; i < 3; ++i) {
                 const float offset = 4.0f + static_cast<float>(i) * 4.5f;
                 draw_list->AddLine(
                     ImVec2(right - offset - 2.0f, bottom - 2.0f),
                     ImVec2(right - 2.0f, bottom - offset - 2.0f),
-                    IM_COL32(10, 12, 14, 180), 1.0f);
+                    grip_dark, 1.0f);
                 draw_list->AddLine(
                     ImVec2(right - offset - 1.0f, bottom - 2.0f),
                     ImVec2(right - 2.0f, bottom - offset - 1.0f),
-                    IM_COL32(130, 138, 150, 110), 1.0f);
+                    grip_light, 1.0f);
             }
         }
 

@@ -39,15 +39,20 @@ void RenderCdCoverWidget(CdDisplayModel& model, const ImVec2& size) {
     const ImVec2 art_max(art_x + art_size, art_min.y + art_size);
 
     const bool light = IsLightTheme();
-    draw_list->AddRectFilled(art_min, art_max, light ? IM_COL32(14, 22, 34, 255) : IM_COL32(12, 14, 18, 255), 4.0f);
-    draw_list->AddRect(art_min, art_max, light ? IM_COL32(50, 145, 235, 190) : IM_COL32(0, 180, 220, 140), 4.0f, 0, 1.4f);
+    const ImU32 cover_bg = light ? IM_COL32(242, 245, 250, 255) : IM_COL32(12, 14, 18, 255);
+    const ImU32 cover_border = light ? IM_COL32(150, 162, 180, 220) : IM_COL32(0, 180, 220, 140);
+    draw_list->AddRectFilled(art_min, art_max, cover_bg, 4.0f);
+    draw_list->AddRect(art_min, art_max, cover_border, 4.0f, 0, 1.4f);
 
     const float disc_r = std::max(22.0f, art_size * 0.36f);
     const ImVec2 disc_center(art_min.x + art_size * 0.5f, art_min.y + art_size * 0.5f);
-    draw_list->AddCircle(disc_center, disc_r, light ? IM_COL32(80, 185, 255, 185) : IM_COL32(0, 210, 240, 150), 48, 1.8f);
-    draw_list->AddCircle(disc_center, disc_r * 0.65f, light ? IM_COL32(60, 150, 230, 100) : IM_COL32(0, 160, 195, 75), 36, 1.0f);
-    draw_list->AddCircle(disc_center, disc_r * 0.28f, light ? IM_COL32(80, 185, 255, 150) : IM_COL32(0, 210, 240, 120), 28, 1.2f);
-    draw_list->AddCircleFilled(disc_center, disc_r * 0.13f, light ? IM_COL32(14, 22, 34, 255) : IM_COL32(12, 14, 18, 255));
+    if (light) {
+        draw_list->AddCircleFilled(disc_center, disc_r, IM_COL32(224, 232, 244, 255), 48);
+    }
+    draw_list->AddCircle(disc_center, disc_r, light ? IM_COL32(55, 130, 215, 210) : IM_COL32(0, 210, 240, 150), 48, 1.8f);
+    draw_list->AddCircle(disc_center, disc_r * 0.65f, light ? IM_COL32(110, 160, 215, 130) : IM_COL32(0, 160, 195, 75), 36, 1.0f);
+    draw_list->AddCircle(disc_center, disc_r * 0.28f, light ? IM_COL32(70, 140, 215, 180) : IM_COL32(0, 210, 240, 120), 28, 1.2f);
+    draw_list->AddCircleFilled(disc_center, disc_r * 0.13f, cover_bg);
 
     // Compact 2-line album info footer underneath the cover
     const float footer_w = std::max(100.0f, panel_w - 2.0f * kPadX);

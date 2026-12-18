@@ -168,7 +168,7 @@ void RenderCdVolumeMeter(const CdDisplayModel& model, const ImVec2& user_size) {
 
     // Header Title (Top-Left)
     draw_list->AddText(ImVec2(glass_min.x + 8.0f, scale_y),
-                       IM_COL32(160, 110, 50, 180), "LEVEL");
+                       pal.indicator_muted, "LEVEL");
 
     // Scale Markings & Ticks above the LEDs
     struct ScalePoint {
