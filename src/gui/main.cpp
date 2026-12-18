@@ -188,7 +188,7 @@ int main(int argc, char* argv[]) {
     if (startup_settings.borderless_window) {
         window_flags |= SDL_WINDOW_BORDERLESS;
     }
-    SDL_Window* window = SDL_CreateWindow("MyCDs", 1460, 532, window_flags);
+    SDL_Window* window = SDL_CreateWindow("MyCDs", 1504, 504, window_flags);
     if (!window) {
         std::cerr << "Failed to create SDL window: " << SDL_GetError() << '\n';
         SDL_Quit();

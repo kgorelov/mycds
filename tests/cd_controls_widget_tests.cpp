@@ -589,7 +589,7 @@ TEST(CdLayoutTests, DynamicLayoutTransitionsAcrossSizes) {
     AppSettings settings;
     settings.layout_mode = LayoutMode::Dynamic;
 
-    // Default wide & short window (1460x532 -> 1412x492 content): Horizontal + playlist, no cover
+    // Default wide & short window (1460x504 -> 1500x492 content): Horizontal + playlist, no cover
     {
         const LayoutPlan plan = compute_layout_plan(0.0f, 0.0f, 1412.0f, 492.0f, settings);
         EXPECT_EQ(plan.resolved_layout, ResolvedLayout::Horizontal);
