@@ -1344,8 +1344,6 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
     ImGui::BeginChild("##LibRoot", ImVec2(0.0f, 0.0f), false,
                       ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoBackground);
-    ImGui::TextDisabled("Mock Library Catalog (search by artist, album, or track name):");
-    ImGui::Spacing();
 
     // Search + Filter + Sort + View Toggle toolbar
     AppSettings settings = model.app_settings();
