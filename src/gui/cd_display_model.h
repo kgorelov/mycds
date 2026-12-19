@@ -71,7 +71,8 @@ enum class AppFont {
     RobotoMedium,
     DroidSans,
     Cousine,
-    Karla
+    Karla,
+    PixelOperator
 };
 
 struct TrackInfo {

@@ -898,6 +898,9 @@ AppSettings load_app_settings(const std::filesystem::path& path) {
         if (line.find("\"karla\"") != std::string::npos) {
             return AppFont::Karla;
         }
+        if (line.find("\"pixel_operator\"") != std::string::npos) {
+            return AppFont::PixelOperator;
+        }
         if (line.find("\"default\"") != std::string::npos) {
             return AppFont::Default;
         }
@@ -956,6 +959,9 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
             break;
         case AppFont::Karla:
             font_str = "karla";
+            break;
+        case AppFont::PixelOperator:
+            font_str = "pixel_operator";
             break;
     }
 

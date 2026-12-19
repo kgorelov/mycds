@@ -2031,14 +2031,15 @@ void RenderInterfaceSettingsTab(AppSettings& settings, bool& changed) {
         "Roboto Medium",
         "Droid Sans",
         "Cousine (Monospace)",
-        "Karla"
+        "Karla",
+        "Pixel Operator"
     };
     int font_idx = static_cast<int>(settings.font);
-    if (font_idx < 0 || font_idx >= 5) {
+    if (font_idx < 0 || font_idx >= 6) {
         font_idx = 0;
     }
     ImGui::SetNextItemWidth(220.0f);
-    if (ImGui::Combo("Font", &font_idx, font_items, 5)) {
+    if (ImGui::Combo("Font", &font_idx, font_items, 6)) {
         settings.font = static_cast<AppFont>(font_idx);
         changed = true;
     }

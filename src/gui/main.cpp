@@ -266,7 +266,7 @@ int main(int argc, char* argv[]) {
             &merge_cfg);
     };
 
-    std::array<ImFont*, 5> app_fonts{};
+    std::array<ImFont*, 6> app_fonts{};
     app_fonts[0] = io.Fonts->AddFontDefaultVector();
     merge_roboto_fallback();
     app_fonts[1] = io.Fonts->AddFontFromMemoryCompressedTTF(
@@ -286,6 +286,11 @@ int main(int argc, char* argv[]) {
         mycds::gui::KarlaRegular_compressed_data,
         static_cast<int>(mycds::gui::KarlaRegular_compressed_size),
         15.0f);
+    merge_roboto_fallback();
+    app_fonts[5] = io.Fonts->AddFontFromMemoryCompressedTTF(
+        mycds::gui::PixelOperator_compressed_data,
+        static_cast<int>(mycds::gui::PixelOperator_compressed_size),
+        16.0f);
     merge_roboto_fallback();
 
     auto apply_app_font = [&](mycds::gui::AppFont font) {
