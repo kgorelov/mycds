@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -23,7 +24,7 @@
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl3.h"
-#include "roboto_medium_font.h"
+#include "embedded_fonts.h"
 #include "source/disc_source.hpp"
 
 namespace {
@@ -254,15 +255,47 @@ int main(int argc, char* argv[]) {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
-    // Embedded scalable vector font + vendored UTF-8/Cyrillic fallback font
-    io.Fonts->AddFontDefaultVector();
-    ImFontConfig merge_cfg;
-    merge_cfg.MergeMode = true;
-    io.Fonts->AddFontFromMemoryCompressedTTF(
+    // Embedded fonts (all options retain UTF-8 / Cyrillic coverage)
+    auto merge_roboto_fallback = [&]() {
+        ImFontConfig merge_cfg;
+        merge_cfg.MergeMode = true;
+        io.Fonts->AddFontFromMemoryCompressedTTF(
+            mycds::gui::RobotoMedium_compressed_data,
+            static_cast<int>(mycds::gui::RobotoMedium_compressed_size),
+            0.0f,
+            &merge_cfg);
+    };
+
+    std::array<ImFont*, 5> app_fonts{};
+    app_fonts[0] = io.Fonts->AddFontDefaultVector();
+    merge_roboto_fallback();
+    app_fonts[1] = io.Fonts->AddFontFromMemoryCompressedTTF(
         mycds::gui::RobotoMedium_compressed_data,
         static_cast<int>(mycds::gui::RobotoMedium_compressed_size),
-        0.0f,
-        &merge_cfg);
+        14.0f);
+    app_fonts[2] = io.Fonts->AddFontFromMemoryCompressedTTF(
+        mycds::gui::DroidSans_compressed_data,
+        static_cast<int>(mycds::gui::DroidSans_compressed_size),
+        14.0f);
+    app_fonts[3] = io.Fonts->AddFontFromMemoryCompressedTTF(
+        mycds::gui::CousineRegular_compressed_data,
+        static_cast<int>(mycds::gui::CousineRegular_compressed_size),
+        14.0f);
+    merge_roboto_fallback();
+    app_fonts[4] = io.Fonts->AddFontFromMemoryCompressedTTF(
+        mycds::gui::KarlaRegular_compressed_data,
+        static_cast<int>(mycds::gui::KarlaRegular_compressed_size),
+        15.0f);
+    merge_roboto_fallback();
+
+    auto apply_app_font = [&](mycds::gui::AppFont font) {
+        const std::size_t idx = static_cast<std::size_t>(font);
+        if (idx < app_fonts.size() && app_fonts[idx] != nullptr) {
+            io.FontDefault = app_fonts[idx];
+        } else {
+            io.FontDefault = app_fonts[0];
+        }
+    };
 
     ImGui::StyleColorsDark();
 
@@ -291,8 +324,10 @@ int main(int argc, char* argv[]) {
         std::cerr << "Warning: Failed to initialize brushed metal texture\n";
     }
     mycds::gui::AppTheme current_theme = startup_settings.theme;
+    mycds::gui::AppFont current_font = startup_settings.font;
     mycds::gui::LayoutMode current_layout_mode = startup_settings.layout_mode;
     mycds::gui::SetActiveTheme(current_theme);
+    apply_app_font(current_font);
 
     mycds::PlaybackControllerConfig controller_config;
     controller_config.audioConfig.preferredDriver = audio_driver;
@@ -371,6 +406,12 @@ int main(int argc, char* argv[]) {
         if (desired_theme != current_theme) {
             current_theme = desired_theme;
             mycds::gui::SetActiveTheme(current_theme);
+        }
+
+        const mycds::gui::AppFont desired_font = display_model.app_settings().font;
+        if (desired_font != current_font) {
+            current_font = desired_font;
+            apply_app_font(current_font);
         }
 
         const mycds::gui::LayoutMode desired_layout_mode = display_model.app_settings().layout_mode;
@@ -472,6 +513,12 @@ int main(int argc, char* argv[]) {
         if (desired_theme != current_theme) {
             current_theme = desired_theme;
             mycds::gui::SetActiveTheme(current_theme);
+        }
+
+        const mycds::gui::AppFont desired_font = display_model.app_settings().font;
+        if (desired_font != current_font) {
+            current_font = desired_font;
+            apply_app_font(current_font);
         }
 
         const mycds::gui::LayoutMode desired_layout_mode = display_model.app_settings().layout_mode;

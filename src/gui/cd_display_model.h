@@ -66,6 +66,14 @@ enum class AppTheme {
     Light
 };
 
+enum class AppFont {
+    Default,
+    RobotoMedium,
+    DroidSans,
+    Cousine,
+    Karla
+};
+
 struct TrackInfo {
     int number{1};
     int duration_seconds{222};
@@ -87,6 +95,7 @@ struct AppSettings {
     bool show_cd_cover{true};
     bool borderless_window{false};
     AppTheme theme{AppTheme::Dark};
+    AppFont font{AppFont::Default};
     FileBrowserViewMode file_browser_view{FileBrowserViewMode::List};
     LibraryViewMode library_view{LibraryViewMode::List};
 };

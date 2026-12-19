@@ -873,6 +873,37 @@ AppSettings load_app_settings(const std::filesystem::path& path) {
         return default_val;
     };
     settings.theme = parse_theme(settings.theme);
+
+    auto parse_font = [&](AppFont default_val) {
+        const auto pos = content.find("\"font\"");
+        if (pos == std::string::npos) {
+            return default_val;
+        }
+        const auto colon = content.find(':', pos);
+        if (colon == std::string::npos) {
+            return default_val;
+        }
+        const auto newline_pos = content.find('\n', colon);
+        const auto line_end = (newline_pos == std::string::npos) ? content.size() : newline_pos;
+        const std::string line = content.substr(colon, line_end - colon);
+        if (line.find("\"roboto_medium\"") != std::string::npos) {
+            return AppFont::RobotoMedium;
+        }
+        if (line.find("\"droid_sans\"") != std::string::npos) {
+            return AppFont::DroidSans;
+        }
+        if (line.find("\"cousine\"") != std::string::npos) {
+            return AppFont::Cousine;
+        }
+        if (line.find("\"karla\"") != std::string::npos) {
+            return AppFont::Karla;
+        }
+        if (line.find("\"default\"") != std::string::npos) {
+            return AppFont::Default;
+        }
+        return default_val;
+    };
+    settings.font = parse_font(settings.font);
     return settings;
 }
 
@@ -909,6 +940,24 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
         (settings.library_view == LibraryViewMode::Covers) ? "covers" : "list";
     const char* theme_str =
         (settings.theme == AppTheme::Light) ? "light" : "dark";
+    const char* font_str = "default";
+    switch (settings.font) {
+        case AppFont::Default:
+            font_str = "default";
+            break;
+        case AppFont::RobotoMedium:
+            font_str = "roboto_medium";
+            break;
+        case AppFont::DroidSans:
+            font_str = "droid_sans";
+            break;
+        case AppFont::Cousine:
+            font_str = "cousine";
+            break;
+        case AppFont::Karla:
+            font_str = "karla";
+            break;
+    }
 
     out << "{\n"
         << "  \"play_when_started\": " << (settings.play_when_started ? "true" : "false") << ",\n"
@@ -918,6 +967,7 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
         << "  \"show_cd_cover\": " << (settings.show_cd_cover ? "true" : "false") << ",\n"
         << "  \"borderless_window\": " << (settings.borderless_window ? "true" : "false") << ",\n"
         << "  \"theme\": \"" << theme_str << "\",\n"
+        << "  \"font\": \"" << font_str << "\",\n"
         << "  \"file_browser_view\": \"" << browser_view_str << "\",\n"
         << "  \"library_view\": \"" << library_view_str << "\"\n"
         << "}\n";

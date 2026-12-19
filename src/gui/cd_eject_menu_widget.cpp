@@ -2026,6 +2026,25 @@ void RenderInterfaceSettingsTab(AppSettings& settings, bool& changed) {
     ImGui::TextDisabled("    Dark brushed metal with amber indicators, or stainless steel with blue indicators.");
     ImGui::Spacing();
 
+    const char* font_items[] = {
+        "Default (ProggyVector)",
+        "Roboto Medium",
+        "Droid Sans",
+        "Cousine (Monospace)",
+        "Karla"
+    };
+    int font_idx = static_cast<int>(settings.font);
+    if (font_idx < 0 || font_idx >= 5) {
+        font_idx = 0;
+    }
+    ImGui::SetNextItemWidth(220.0f);
+    if (ImGui::Combo("Font", &font_idx, font_items, 5)) {
+        settings.font = static_cast<AppFont>(font_idx);
+        changed = true;
+    }
+    ImGui::TextDisabled("    Interface typeface (all options include UTF-8 / Cyrillic fallback).");
+    ImGui::Spacing();
+
     const char* layout_items[] = {"Dynamic (Auto)", "Horizontal", "Vertical"};
     int layout_idx = 0;
     switch (settings.layout_mode) {
