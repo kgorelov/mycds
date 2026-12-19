@@ -2046,6 +2046,25 @@ void RenderInterfaceSettingsTab(AppSettings& settings, bool& changed) {
     ImGui::TextDisabled("    Interface typeface (all options include UTF-8 / Cyrillic fallback).");
     ImGui::Spacing();
 
+    const char* font_size_items[] = {
+        "Small (85%)",
+        "Normal (100%)",
+        "Medium (115%)",
+        "Large (130%)",
+        "Extra Large (150%)"
+    };
+    int font_size_idx = static_cast<int>(settings.font_size);
+    if (font_size_idx < 0 || font_size_idx >= 5) {
+        font_size_idx = 1;
+    }
+    ImGui::SetNextItemWidth(220.0f);
+    if (ImGui::Combo("Font size", &font_size_idx, font_size_items, 5)) {
+        settings.font_size = static_cast<AppFontSize>(font_size_idx);
+        changed = true;
+    }
+    ImGui::TextDisabled("    Global interface font scale.");
+    ImGui::Spacing();
+
     const char* layout_items[] = {"Dynamic (Auto)", "Horizontal", "Vertical"};
     int layout_idx = 0;
     switch (settings.layout_mode) {

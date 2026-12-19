@@ -907,6 +907,37 @@ AppSettings load_app_settings(const std::filesystem::path& path) {
         return default_val;
     };
     settings.font = parse_font(settings.font);
+
+    auto parse_font_size = [&](AppFontSize default_val) {
+        const auto pos = content.find("\"font_size\"");
+        if (pos == std::string::npos) {
+            return default_val;
+        }
+        const auto colon = content.find(':', pos);
+        if (colon == std::string::npos) {
+            return default_val;
+        }
+        const auto newline_pos = content.find('\n', colon);
+        const auto line_end = (newline_pos == std::string::npos) ? content.size() : newline_pos;
+        const std::string line = content.substr(colon, line_end - colon);
+        if (line.find("\"small\"") != std::string::npos) {
+            return AppFontSize::Small;
+        }
+        if (line.find("\"medium\"") != std::string::npos) {
+            return AppFontSize::Medium;
+        }
+        if (line.find("\"large\"") != std::string::npos) {
+            return AppFontSize::Large;
+        }
+        if (line.find("\"extra_large\"") != std::string::npos) {
+            return AppFontSize::ExtraLarge;
+        }
+        if (line.find("\"normal\"") != std::string::npos) {
+            return AppFontSize::Normal;
+        }
+        return default_val;
+    };
+    settings.font_size = parse_font_size(settings.font_size);
     return settings;
 }
 
@@ -964,6 +995,24 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
             font_str = "pixel_operator";
             break;
     }
+    const char* font_size_str = "normal";
+    switch (settings.font_size) {
+        case AppFontSize::Small:
+            font_size_str = "small";
+            break;
+        case AppFontSize::Normal:
+            font_size_str = "normal";
+            break;
+        case AppFontSize::Medium:
+            font_size_str = "medium";
+            break;
+        case AppFontSize::Large:
+            font_size_str = "large";
+            break;
+        case AppFontSize::ExtraLarge:
+            font_size_str = "extra_large";
+            break;
+    }
 
     out << "{\n"
         << "  \"play_when_started\": " << (settings.play_when_started ? "true" : "false") << ",\n"
@@ -974,6 +1023,7 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
         << "  \"borderless_window\": " << (settings.borderless_window ? "true" : "false") << ",\n"
         << "  \"theme\": \"" << theme_str << "\",\n"
         << "  \"font\": \"" << font_str << "\",\n"
+        << "  \"font_size\": \"" << font_size_str << "\",\n"
         << "  \"file_browser_view\": \"" << browser_view_str << "\",\n"
         << "  \"library_view\": \"" << library_view_str << "\"\n"
         << "}\n";

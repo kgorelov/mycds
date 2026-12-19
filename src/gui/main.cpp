@@ -302,6 +302,28 @@ int main(int argc, char* argv[]) {
         }
     };
 
+    auto apply_app_font_size = [&](mycds::gui::AppFontSize font_size) {
+        float scale = 1.0f;
+        switch (font_size) {
+            case mycds::gui::AppFontSize::Small:
+                scale = 0.85f;
+                break;
+            case mycds::gui::AppFontSize::Normal:
+                scale = 1.0f;
+                break;
+            case mycds::gui::AppFontSize::Medium:
+                scale = 1.15f;
+                break;
+            case mycds::gui::AppFontSize::Large:
+                scale = 1.30f;
+                break;
+            case mycds::gui::AppFontSize::ExtraLarge:
+                scale = 1.50f;
+                break;
+        }
+        ImGui::GetStyle().FontScaleMain = scale;
+    };
+
     ImGui::StyleColorsDark();
 
     // Setup Platform/Renderer backends
@@ -330,9 +352,11 @@ int main(int argc, char* argv[]) {
     }
     mycds::gui::AppTheme current_theme = startup_settings.theme;
     mycds::gui::AppFont current_font = startup_settings.font;
+    mycds::gui::AppFontSize current_font_size = startup_settings.font_size;
     mycds::gui::LayoutMode current_layout_mode = startup_settings.layout_mode;
     mycds::gui::SetActiveTheme(current_theme);
     apply_app_font(current_font);
+    apply_app_font_size(current_font_size);
 
     mycds::PlaybackControllerConfig controller_config;
     controller_config.audioConfig.preferredDriver = audio_driver;
@@ -417,6 +441,12 @@ int main(int argc, char* argv[]) {
         if (desired_font != current_font) {
             current_font = desired_font;
             apply_app_font(current_font);
+        }
+
+        const mycds::gui::AppFontSize desired_font_size = display_model.app_settings().font_size;
+        if (desired_font_size != current_font_size) {
+            current_font_size = desired_font_size;
+            apply_app_font_size(current_font_size);
         }
 
         const mycds::gui::LayoutMode desired_layout_mode = display_model.app_settings().layout_mode;
@@ -524,6 +554,12 @@ int main(int argc, char* argv[]) {
         if (desired_font != current_font) {
             current_font = desired_font;
             apply_app_font(current_font);
+        }
+
+        const mycds::gui::AppFontSize desired_font_size = display_model.app_settings().font_size;
+        if (desired_font_size != current_font_size) {
+            current_font_size = desired_font_size;
+            apply_app_font_size(current_font_size);
         }
 
         const mycds::gui::LayoutMode desired_layout_mode = display_model.app_settings().layout_mode;

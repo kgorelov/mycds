@@ -689,12 +689,14 @@ TEST(AppSettingsTests, LayoutAndVisibilityPersistence) {
     EXPECT_FALSE(saved.borderless_window);
     EXPECT_EQ(saved.theme, AppTheme::Dark);
     EXPECT_EQ(saved.font, AppFont::Default);
+    EXPECT_EQ(saved.font_size, AppFontSize::Normal);
     saved.layout_mode = LayoutMode::Vertical;
     saved.show_playlist = false;
     saved.show_cd_cover = true;
     saved.borderless_window = true;
     saved.theme = AppTheme::Light;
     saved.font = AppFont::DroidSans;
+    saved.font_size = AppFontSize::Large;
     saved.file_browser_view = FileBrowserViewMode::Icons;
     saved.library_view = LibraryViewMode::Covers;
     EXPECT_TRUE(save_app_settings(settings_path, saved));
@@ -706,6 +708,7 @@ TEST(AppSettingsTests, LayoutAndVisibilityPersistence) {
     EXPECT_TRUE(loaded.borderless_window);
     EXPECT_EQ(loaded.theme, AppTheme::Light);
     EXPECT_EQ(loaded.font, AppFont::DroidSans);
+    EXPECT_EQ(loaded.font_size, AppFontSize::Large);
     EXPECT_EQ(loaded.file_browser_view, FileBrowserViewMode::Icons);
     EXPECT_EQ(loaded.library_view, LibraryViewMode::Covers);
 

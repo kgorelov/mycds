@@ -75,6 +75,14 @@ enum class AppFont {
     PixelOperator
 };
 
+enum class AppFontSize {
+    Small,
+    Normal,
+    Medium,
+    Large,
+    ExtraLarge
+};
+
 struct TrackInfo {
     int number{1};
     int duration_seconds{222};
@@ -97,6 +105,7 @@ struct AppSettings {
     bool borderless_window{false};
     AppTheme theme{AppTheme::Dark};
     AppFont font{AppFont::Default};
+    AppFontSize font_size{AppFontSize::Normal};
     FileBrowserViewMode file_browser_view{FileBrowserViewMode::List};
     LibraryViewMode library_view{LibraryViewMode::List};
 };
