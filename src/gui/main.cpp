@@ -23,6 +23,7 @@
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl3.h"
+#include "roboto_medium_font.h"
 #include "source/disc_source.hpp"
 
 namespace {
@@ -253,8 +254,15 @@ int main(int argc, char* argv[]) {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
-    // Embedded scalable vector font
+    // Embedded scalable vector font + vendored UTF-8/Cyrillic fallback font
     io.Fonts->AddFontDefaultVector();
+    ImFontConfig merge_cfg;
+    merge_cfg.MergeMode = true;
+    io.Fonts->AddFontFromMemoryCompressedTTF(
+        mycds::gui::RobotoMedium_compressed_data,
+        static_cast<int>(mycds::gui::RobotoMedium_compressed_size),
+        0.0f,
+        &merge_cfg);
 
     ImGui::StyleColorsDark();
 
