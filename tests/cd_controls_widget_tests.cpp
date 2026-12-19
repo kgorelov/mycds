@@ -585,6 +585,32 @@ TEST(CdLayoutTests, MinimumWindowDimensionsCoverMandatoryWidgets) {
     EXPECT_FALSE(plan.show_cover);
 }
 
+TEST(CdLayoutTests, WindowLayoutGeometryMatchesLayoutMode) {
+    const WindowLayoutGeometry horiz = compute_window_layout_geometry(LayoutMode::Horizontal);
+    EXPECT_EQ(horiz.default_width, 1504);
+    EXPECT_EQ(horiz.default_height, 504);
+    EXPECT_EQ(horiz.min_width, 728);
+    EXPECT_EQ(horiz.min_height, 504);
+    EXPECT_EQ(horiz.max_width, LayoutConstants::kUnconstrainedMaxSize);
+    EXPECT_EQ(horiz.max_height, 504);
+
+    const WindowLayoutGeometry vert = compute_window_layout_geometry(LayoutMode::Vertical);
+    EXPECT_EQ(vert.default_width, 728);
+    EXPECT_EQ(vert.default_height, 980);
+    EXPECT_EQ(vert.min_width, 728);
+    EXPECT_EQ(vert.min_height, 504);
+    EXPECT_EQ(vert.max_width, 728);
+    EXPECT_EQ(vert.max_height, LayoutConstants::kUnconstrainedMaxSize);
+
+    const WindowLayoutGeometry dyn = compute_window_layout_geometry(LayoutMode::Dynamic);
+    EXPECT_EQ(dyn.default_width, 1504);
+    EXPECT_EQ(dyn.default_height, 504);
+    EXPECT_EQ(dyn.min_width, 728);
+    EXPECT_EQ(dyn.min_height, 504);
+    EXPECT_EQ(dyn.max_width, 0);
+    EXPECT_EQ(dyn.max_height, 0);
+}
+
 TEST(CdLayoutTests, DynamicLayoutTransitionsAcrossSizes) {
     AppSettings settings;
     settings.layout_mode = LayoutMode::Dynamic;

@@ -23,6 +23,41 @@ int compute_min_window_height(float item_spacing_y) {
         compute_deck_height(item_spacing_y) + 2.0f * LayoutConstants::kWindowPaddingY));
 }
 
+WindowLayoutGeometry compute_window_layout_geometry(LayoutMode layout_mode, float item_spacing_y) {
+    const int min_w = compute_min_window_width();
+    const int min_h = compute_min_window_height(item_spacing_y);
+    switch (layout_mode) {
+        case LayoutMode::Horizontal:
+            return WindowLayoutGeometry{
+                .default_width = LayoutConstants::kDefaultHorizontalWidth,
+                .default_height = min_h,
+                .min_width = min_w,
+                .min_height = min_h,
+                .max_width = LayoutConstants::kUnconstrainedMaxSize,
+                .max_height = min_h,
+            };
+        case LayoutMode::Vertical:
+            return WindowLayoutGeometry{
+                .default_width = min_w,
+                .default_height = LayoutConstants::kDefaultVerticalHeight,
+                .min_width = min_w,
+                .min_height = min_h,
+                .max_width = min_w,
+                .max_height = LayoutConstants::kUnconstrainedMaxSize,
+            };
+        case LayoutMode::Dynamic:
+        default:
+            return WindowLayoutGeometry{
+                .default_width = LayoutConstants::kDefaultHorizontalWidth,
+                .default_height = min_h,
+                .min_width = min_w,
+                .min_height = min_h,
+                .max_width = 0,
+                .max_height = 0,
+            };
+    }
+}
+
 LayoutPlan compute_layout_plan(
     float origin_x,
     float origin_y,

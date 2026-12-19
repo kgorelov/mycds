@@ -32,6 +32,7 @@ constexpr int kBorderlessResizeCornerSize = 18;
 struct BorderlessHitTestState {
     bool is_wayland{false};
     bool allow_drag{false};
+    mycds::gui::LayoutMode layout_mode{mycds::gui::LayoutMode::Dynamic};
 };
 
 bool is_in_bottom_right_resize_corner(SDL_Window* window, int x, int y) {
@@ -48,14 +49,38 @@ bool is_in_bottom_right_resize_corner(SDL_Window* window, int x, int y) {
 SDL_HitTestResult SDLCALL borderless_hit_test(SDL_Window* win,
                                               const SDL_Point* area,
                                               void* data) {
+    const auto* state = static_cast<const BorderlessHitTestState*>(data);
     if (is_in_bottom_right_resize_corner(win, area->x, area->y)) {
+        if (state) {
+            if (state->layout_mode == mycds::gui::LayoutMode::Horizontal) {
+                return SDL_HITTEST_RESIZE_RIGHT;
+            }
+            if (state->layout_mode == mycds::gui::LayoutMode::Vertical) {
+                return SDL_HITTEST_RESIZE_BOTTOM;
+            }
+        }
         return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
     }
-    const auto* state = static_cast<const BorderlessHitTestState*>(data);
     if (state && state->is_wayland && state->allow_drag) {
         return SDL_HITTEST_DRAGGABLE;
     }
     return SDL_HITTEST_NORMAL;
+}
+
+void apply_window_layout_geometry(SDL_Window* window,
+                                  mycds::gui::LayoutMode layout_mode,
+                                  BorderlessHitTestState& hit_test_state,
+                                  bool reset_to_default_size) {
+    const mycds::gui::WindowLayoutGeometry geom =
+        mycds::gui::compute_window_layout_geometry(layout_mode);
+    hit_test_state.layout_mode = layout_mode;
+
+    SDL_SetWindowMinimumSize(window, geom.min_width, geom.min_height);
+    SDL_SetWindowMaximumSize(window, geom.max_width, geom.max_height);
+
+    if (reset_to_default_size && layout_mode != mycds::gui::LayoutMode::Dynamic) {
+        SDL_SetWindowSize(window, geom.default_width, geom.default_height);
+    }
 }
 
 void print_gui_usage(std::string_view prog) {
@@ -188,22 +213,23 @@ int main(int argc, char* argv[]) {
     if (startup_settings.borderless_window) {
         window_flags |= SDL_WINDOW_BORDERLESS;
     }
-    SDL_Window* window = SDL_CreateWindow("MyCDs", 1504, 504, window_flags);
+    const mycds::gui::WindowLayoutGeometry startup_geom =
+        mycds::gui::compute_window_layout_geometry(startup_settings.layout_mode);
+    SDL_Window* window = SDL_CreateWindow(
+        "MyCDs", startup_geom.default_width, startup_geom.default_height, window_flags);
     if (!window) {
         std::cerr << "Failed to create SDL window: " << SDL_GetError() << '\n';
         SDL_Quit();
         return 1;
     }
-    SDL_SetWindowMinimumSize(
-        window,
-        mycds::gui::compute_min_window_width(),
-        mycds::gui::compute_min_window_height());
 
     const char* video_driver = SDL_GetCurrentVideoDriver();
     BorderlessHitTestState hit_test_state{
         .is_wayland = (video_driver != nullptr && std::string_view(video_driver) == "wayland"),
         .allow_drag = false,
+        .layout_mode = startup_settings.layout_mode,
     };
+    apply_window_layout_geometry(window, startup_settings.layout_mode, hit_test_state, false);
     bool current_borderless = startup_settings.borderless_window;
     if (current_borderless) {
         SDL_SetWindowHitTest(window, borderless_hit_test, &hit_test_state);
@@ -257,6 +283,7 @@ int main(int argc, char* argv[]) {
         std::cerr << "Warning: Failed to initialize brushed metal texture\n";
     }
     mycds::gui::AppTheme current_theme = startup_settings.theme;
+    mycds::gui::LayoutMode current_layout_mode = startup_settings.layout_mode;
     mycds::gui::SetActiveTheme(current_theme);
 
     mycds::PlaybackControllerConfig controller_config;
@@ -336,6 +363,12 @@ int main(int argc, char* argv[]) {
         if (desired_theme != current_theme) {
             current_theme = desired_theme;
             mycds::gui::SetActiveTheme(current_theme);
+        }
+
+        const mycds::gui::LayoutMode desired_layout_mode = display_model.app_settings().layout_mode;
+        if (desired_layout_mode != current_layout_mode) {
+            current_layout_mode = desired_layout_mode;
+            apply_window_layout_geometry(window, current_layout_mode, hit_test_state, true);
         }
         if (ev.type == SDL_EVENT_KEY_DOWN) {
             if (ev.key.key == SDLK_F10 || ev.key.scancode == SDL_SCANCODE_F10) {
@@ -431,6 +464,12 @@ int main(int argc, char* argv[]) {
         if (desired_theme != current_theme) {
             current_theme = desired_theme;
             mycds::gui::SetActiveTheme(current_theme);
+        }
+
+        const mycds::gui::LayoutMode desired_layout_mode = display_model.app_settings().layout_mode;
+        if (desired_layout_mode != current_layout_mode) {
+            current_layout_mode = desired_layout_mode;
+            apply_window_layout_geometry(window, current_layout_mode, hit_test_state, true);
         }
 
         // Start the Dear ImGui frame
