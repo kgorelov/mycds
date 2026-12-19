@@ -2379,8 +2379,10 @@ void RenderEjectMenu(CdDisplayModel& model, const ImVec2& size) {
     ImGui::BeginChild("##EjectMenuContent", ImVec2(content_w, content_h), false,
                       ImGuiWindowFlags_NoBackground);
     {
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.45f);
         ImGui::TextColored(EjectAccentColor(), "%s",
                            ScreenTitle(model.active_eject_screen()));
+        ImGui::PopFont();
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
