@@ -13,6 +13,8 @@
 #include "gui/cd_layout.h"
 #include "gui/cd_playlist_widget.h"
 #include "gui/eject_menu_state.h"
+#include "gui/state/gui_session_state.h"
+#include "gui/theme/theme_registry.h"
 #include "imgui.h"
 #include "source/physical_cd_source.hpp"
 
@@ -152,8 +154,9 @@ TEST_F(CdControlsWidgetTest, RenderCdControlsHeadlessExecution) {
 }
 
 TEST_F(CdControlsWidgetTest, RenderEjectMenuAllScreensHeadlessExecution) {
-    CdDisplayModel model;
-    model.open_eject_menu();
+    GuiSessionState session;
+    const UiTheme theme = MakeDarkTheme();
+    session.model.open_eject_menu();
 
     const EjectMenuScreen screens[] = {
         EjectMenuScreen::Cd,
@@ -165,7 +168,7 @@ TEST_F(CdControlsWidgetTest, RenderEjectMenuAllScreensHeadlessExecution) {
     };
 
     for (EjectMenuScreen screen : screens) {
-        model.set_active_eject_screen(screen);
+        session.model.set_active_eject_screen(screen);
 
         for (const ImVec2& menu_size : {ImVec2(1412.0f, 560.0f), ImVec2(640.0f, 560.0f)}) {
             ImGui::NewFrame();
@@ -173,7 +176,7 @@ TEST_F(CdControlsWidgetTest, RenderEjectMenuAllScreensHeadlessExecution) {
             ImGui::SetNextWindowSize(ImVec2(1460, 600));
             ImGui::Begin("TestWindow", nullptr, ImGuiWindowFlags_NoDecoration);
 
-            RenderEjectMenu(model, menu_size);
+            RenderEjectMenu(session, theme, menu_size);
 
             ImDrawList* draw_list = ImGui::GetWindowDrawList();
             ASSERT_NE(draw_list, nullptr);
@@ -244,21 +247,22 @@ TEST_F(CdControlsWidgetTest, RenderCdDisplayInRecordingAndNormalModes) {
 }
 
 TEST_F(CdControlsWidgetTest, LibraryScreenFocusesSearchAndSupportsUpDownEnter) {
-    CdDisplayModel model;
-    model.open_eject_menu();
-    model.set_active_eject_screen(EjectMenuScreen::Library);
+    GuiSessionState session;
+    const UiTheme theme = MakeDarkTheme();
+    session.model.open_eject_menu();
+    session.model.set_active_eject_screen(EjectMenuScreen::Library);
 
     auto render_frame = [&]() {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImVec2(1460, 600));
         ImGui::Begin("TestWindowLib", nullptr, ImGuiWindowFlags_NoDecoration);
-        RenderEjectMenu(model, ImVec2(1412.0f, 560.0f));
+        RenderEjectMenu(session, theme, ImVec2(1412.0f, 560.0f));
         ImGui::End();
         ImGui::Render();
     };
 
-    // Enable keyboard navigation just like main.cpp does when the eject menu is open
+    // Enable keyboard navigation just like GuiApplication does when the eject menu is open
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
     // Frame 1: entering Library calls SetKeyboardFocusHere()
@@ -286,21 +290,22 @@ TEST_F(CdControlsWidgetTest, LibraryScreenFocusesSearchAndSupportsUpDownEnter) {
     render_frame();
     ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
 
-    EXPECT_EQ(model.album_title(), "Abbey Road");
-    EXPECT_EQ(model.artist_name(), "The Beatles");
+    EXPECT_EQ(session.model.album_title(), "Abbey Road");
+    EXPECT_EQ(session.model.artist_name(), "The Beatles");
 }
 
 TEST_F(CdControlsWidgetTest, EjectMenuKeyboardShortcutsSwitchScreens) {
-    CdDisplayModel model;
-    model.open_eject_menu();
-    model.set_active_eject_screen(EjectMenuScreen::Cd);
+    GuiSessionState session;
+    const UiTheme theme = MakeDarkTheme();
+    session.model.open_eject_menu();
+    session.model.set_active_eject_screen(EjectMenuScreen::Cd);
 
     auto render_frame = [&]() {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImVec2(1460, 600));
         ImGui::Begin("TestWindowShortcuts", nullptr, ImGuiWindowFlags_NoDecoration);
-        RenderEjectMenu(model, ImVec2(1412.0f, 560.0f));
+        RenderEjectMenu(session, theme, ImVec2(1412.0f, 560.0f));
         ImGui::End();
         ImGui::Render();
     };
@@ -316,40 +321,40 @@ TEST_F(CdControlsWidgetTest, EjectMenuKeyboardShortcutsSwitchScreens) {
     };
 
     render_frame();
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::Cd);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::Cd);
 
     press_ctrl_key(ImGuiKey_DownArrow);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::ImageFile);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::ImageFile);
 
     press_ctrl_key(ImGuiKey_UpArrow);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::Cd);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::Cd);
 
     // Wrap around from Cd to About with Ctrl+Up
     press_ctrl_key(ImGuiKey_UpArrow);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::About);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::About);
 
     // Wrap around from About to Cd with Ctrl+Down
     press_ctrl_key(ImGuiKey_DownArrow);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::Cd);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::Cd);
 
     // Direct jump shortcuts
     press_ctrl_key(ImGuiKey_F);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::ImageFile);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::ImageFile);
 
     press_ctrl_key(ImGuiKey_L);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::Library);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::Library);
 
     press_ctrl_key(ImGuiKey_D);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::DiskInfo);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::DiskInfo);
 
     press_ctrl_key(ImGuiKey_S);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::Settings);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::Settings);
 
     press_ctrl_key(ImGuiKey_A);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::About);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::About);
 
     press_ctrl_key(ImGuiKey_C);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::Cd);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::Cd);
 }
 
 TEST(FileBrowserStateTests, FiltersCueAndTocFilesAndNavigatesDirectories) {
@@ -737,21 +742,22 @@ TEST(AppSettingsTests, LayoutAndVisibilityPersistence) {
 }
 
 TEST_F(CdControlsWidgetTest, RenderImageFileScreenBothViewModesHeadless) {
-    CdDisplayModel model;
-    model.open_eject_menu();
-    model.set_active_eject_screen(EjectMenuScreen::ImageFile);
+    GuiSessionState session;
+    const UiTheme theme = MakeDarkTheme();
+    session.model.open_eject_menu();
+    session.model.set_active_eject_screen(EjectMenuScreen::ImageFile);
 
     for (FileBrowserViewMode mode : {FileBrowserViewMode::List, FileBrowserViewMode::Icons}) {
-        AppSettings settings = model.app_settings();
+        AppSettings settings = session.model.app_settings();
         settings.file_browser_view = mode;
-        model.set_app_settings(settings);
+        session.model.set_app_settings(settings);
 
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImVec2(1460, 600));
         ImGui::Begin("TestWindow", nullptr, ImGuiWindowFlags_NoDecoration);
 
-        RenderEjectMenu(model, ImVec2(1412.0f, 560.0f));
+        RenderEjectMenu(session, theme, ImVec2(1412.0f, 560.0f));
 
         ImDrawList* draw_list = ImGui::GetWindowDrawList();
         ASSERT_NE(draw_list, nullptr);
@@ -764,14 +770,15 @@ TEST_F(CdControlsWidgetTest, RenderImageFileScreenBothViewModesHeadless) {
 }
 
 TEST_F(CdControlsWidgetTest, RenderLibraryScreenBothViewModesHeadless) {
-    CdDisplayModel model;
-    model.open_eject_menu();
-    model.set_active_eject_screen(EjectMenuScreen::Library);
+    GuiSessionState session;
+    const UiTheme theme = MakeDarkTheme();
+    session.model.open_eject_menu();
+    session.model.set_active_eject_screen(EjectMenuScreen::Library);
 
     for (LibraryViewMode mode : {LibraryViewMode::List, LibraryViewMode::Covers}) {
-        AppSettings settings = model.app_settings();
+        AppSettings settings = session.model.app_settings();
         settings.library_view = mode;
-        model.set_app_settings(settings);
+        session.model.set_app_settings(settings);
 
         for (const ImVec2& menu_size : {ImVec2(1412.0f, 560.0f), ImVec2(640.0f, 560.0f)}) {
             ImGui::NewFrame();
@@ -779,7 +786,7 @@ TEST_F(CdControlsWidgetTest, RenderLibraryScreenBothViewModesHeadless) {
             ImGui::SetNextWindowSize(ImVec2(1460, 600));
             ImGui::Begin("TestWindowLibView", nullptr, ImGuiWindowFlags_NoDecoration);
 
-            RenderEjectMenu(model, menu_size);
+            RenderEjectMenu(session, theme, menu_size);
 
             ImDrawList* draw_list = ImGui::GetWindowDrawList();
             ASSERT_NE(draw_list, nullptr);

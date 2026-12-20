@@ -16,16 +16,6 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 
-// Long press seeking state tracking
-struct SeekPressTracker {
-    double press_start_time{0.0};
-    bool is_held{false};
-    bool did_long_press{false};
-};
-
-static SeekPressTracker s_prev_tracker;
-static SeekPressTracker s_next_tracker;
-
 // -----------------------------------------------------------------------------
 // Graphical Pictograms with Diffuse Backlighting and Centered Geometry
 // -----------------------------------------------------------------------------
@@ -425,7 +415,14 @@ void RenderHardwareKnob(
 
 } // namespace
 
-void RenderCdControls(CdDisplayModel& model, const ImVec2& size) {
+void RenderCdControls(CdDisplayModel& model, const ImVec2& size,
+                      SeekHoldTracker* prev_tracker,
+                      SeekHoldTracker* next_tracker) {
+    SeekHoldTracker local_prev{};
+    SeekHoldTracker local_next{};
+    SeekHoldTracker& prev_trk = prev_tracker ? *prev_tracker : local_prev;
+    SeekHoldTracker& next_trk = next_tracker ? *next_tracker : local_next;
+
     const UiTheme& theme = GetActiveUiTheme();
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
     ImGuiIO& io = ImGui::GetIO();
@@ -506,26 +503,9 @@ void RenderCdControls(CdDisplayModel& model, const ImVec2& size) {
     const bool prev_hovered = ImGui::IsItemHovered();
     const bool prev_active = ImGui::IsItemActive();
 
-    if (prev_active) {
-        if (!s_prev_tracker.is_held) {
-            s_prev_tracker.is_held = true;
-            s_prev_tracker.press_start_time = ImGui::GetTime();
-            s_prev_tracker.did_long_press = false;
-        } else {
-            const double held_time = ImGui::GetTime() - s_prev_tracker.press_start_time;
-            if (held_time > 0.38) {
-                s_prev_tracker.did_long_press = true;
-                const double speed = io.KeyShift ? 60.0 : 20.0;
-                model.seek_backward(speed * static_cast<double>(io.DeltaTime));
-            }
-        }
-    } else if (s_prev_tracker.is_held) {
-        if (!s_prev_tracker.did_long_press) {
-            model.prev_track();
-        }
-        s_prev_tracker.is_held = false;
-        s_prev_tracker.did_long_press = false;
-    }
+    prev_trk.update(prev_active, ImGui::GetTime(), static_cast<double>(io.DeltaTime), io.KeyShift,
+                    [&]() { model.prev_track(); },
+                    [&](double sec) { model.seek_backward(sec); });
 
     const ImVec2 prev_sock_min(prev_pos.x - 2.0f, prev_pos.y - 2.0f);
     const ImVec2 prev_sock_max(prev_pos.x + kNormalBtnSize + 2.0f, prev_pos.y + kNormalBtnSize + 2.0f);
@@ -539,7 +519,7 @@ void RenderCdControls(CdDisplayModel& model, const ImVec2& size) {
                           theme);
 
     const ImVec2 prev_center((p_min.x + p_max.x) * 0.5f, (p_min.y + p_max.y) * 0.5f);
-    DrawPrevPictogram(draw_list, prev_center, s_prev_tracker.did_long_press, prev_hovered, prev_active, theme);
+    DrawPrevPictogram(draw_list, prev_center, prev_trk.did_long_press, prev_hovered, prev_active, theme);
     if (prev_hovered) {
         ImGui::SetTooltip("Previous Track (Hold to seek backward)");
     }
@@ -578,26 +558,9 @@ void RenderCdControls(CdDisplayModel& model, const ImVec2& size) {
     const bool next_hovered = ImGui::IsItemHovered();
     const bool next_active = ImGui::IsItemActive();
 
-    if (next_active) {
-        if (!s_next_tracker.is_held) {
-            s_next_tracker.is_held = true;
-            s_next_tracker.press_start_time = ImGui::GetTime();
-            s_next_tracker.did_long_press = false;
-        } else {
-            const double held_time = ImGui::GetTime() - s_next_tracker.press_start_time;
-            if (held_time > 0.38) {
-                s_next_tracker.did_long_press = true;
-                const double speed = io.KeyShift ? 60.0 : 20.0;
-                model.seek_forward(speed * static_cast<double>(io.DeltaTime));
-            }
-        }
-    } else if (s_next_tracker.is_held) {
-        if (!s_next_tracker.did_long_press) {
-            model.next_track();
-        }
-        s_next_tracker.is_held = false;
-        s_next_tracker.did_long_press = false;
-    }
+    next_trk.update(next_active, ImGui::GetTime(), static_cast<double>(io.DeltaTime), io.KeyShift,
+                    [&]() { model.next_track(); },
+                    [&](double sec) { model.seek_forward(sec); });
 
     const ImVec2 next_sock_min(next_pos.x - 2.0f, next_pos.y - 2.0f);
     const ImVec2 next_sock_max(next_pos.x + kNormalBtnSize + 2.0f, next_pos.y + kNormalBtnSize + 2.0f);
@@ -611,7 +574,7 @@ void RenderCdControls(CdDisplayModel& model, const ImVec2& size) {
                           theme);
 
     const ImVec2 next_center((n_min.x + n_max.x) * 0.5f, (n_min.y + n_max.y) * 0.5f);
-    DrawNextPictogram(draw_list, next_center, s_next_tracker.did_long_press, next_hovered, next_active, theme);
+    DrawNextPictogram(draw_list, next_center, next_trk.did_long_press, next_hovered, next_active, theme);
     if (next_hovered) {
         ImGui::SetTooltip("Next Track (Hold to seek forward)");
     }

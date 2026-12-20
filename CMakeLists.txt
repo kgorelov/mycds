@@ -148,6 +148,9 @@ target_link_libraries(cdplayer PRIVATE
 
 # 6. GUI executable
 add_executable(mycds
+    src/gui/app/font_manager.cpp
+    src/gui/app/gui_application.cpp
+    src/gui/app/input_shortcuts.cpp
     src/gui/artwork_draw.cpp
     src/gui/cd_brushed_metal.cpp
     src/gui/cd_controls_widget.cpp
@@ -160,6 +163,14 @@ add_executable(mycds
     src/gui/cd_ui_style.cpp
     src/gui/cd_volume_meter_widget.cpp
     src/gui/eject_menu_state.cpp
+    src/gui/screens/about_screen.cpp
+    src/gui/screens/cd_load_screen.cpp
+    src/gui/screens/disk_info_screen.cpp
+    src/gui/screens/eject_menu_common.cpp
+    src/gui/screens/image_file_screen.cpp
+    src/gui/screens/library_screen.cpp
+    src/gui/screens/settings_screen.cpp
+    src/gui/state/gui_session_state.cpp
     src/gui/theme/theme_registry.cpp
     src/gui/main.cpp
 )
@@ -365,6 +376,14 @@ if(GTest_FOUND)
         src/gui/cd_ui_style.cpp
         src/gui/cd_brushed_metal.cpp
         src/gui/eject_menu_state.cpp
+        src/gui/screens/about_screen.cpp
+        src/gui/screens/cd_load_screen.cpp
+        src/gui/screens/disk_info_screen.cpp
+        src/gui/screens/eject_menu_common.cpp
+        src/gui/screens/image_file_screen.cpp
+        src/gui/screens/library_screen.cpp
+        src/gui/screens/settings_screen.cpp
+        src/gui/state/gui_session_state.cpp
         src/gui/theme/theme_registry.cpp
     )
     target_compile_options(cd_controls_widget_tests PRIVATE

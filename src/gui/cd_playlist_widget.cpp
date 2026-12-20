@@ -16,7 +16,10 @@ namespace {
 
 } // namespace
 
-void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
+void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size, int* dblclick_suppress_track) {
+    int local_suppress = -1;
+    int& suppress_track = dblclick_suppress_track ? *dblclick_suppress_track : local_suppress;
+
     const UiTheme& theme = GetActiveUiTheme();
     const auto& disp = theme.display;
     const auto& content = theme.content;
@@ -195,7 +198,6 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
     const float track_text_h = ImGui::GetTextLineHeight();
     const float item_h = std::max(27.0f, track_text_h + 8.0f);
     const float avail_w = ImGui::GetContentRegionAvail().x;
-    static int dblclick_suppress_track = -1;
 
     for (size_t track_idx = 0; track_idx < model.tracks().size(); ++track_idx) {
         const auto& track = model.tracks()[track_idx];
@@ -211,11 +213,11 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
         const bool hovered = ImGui::IsItemHovered();
         const bool double_clicked = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
         if (double_clicked) {
-            dblclick_suppress_track = track.number;
+            suppress_track = track.number;
             model.play_track(track.number);
         } else if (clicked) {
-            if (dblclick_suppress_track == track.number) {
-                dblclick_suppress_track = -1;
+            if (suppress_track == track.number) {
+                suppress_track = -1;
             } else {
                 model.jump_to_track(track.number);
             }
