@@ -164,6 +164,9 @@ struct PersistentUiState {
     double last_position_seconds{0.0};
 };
 
+/// Case-folds UTF-8 text (ASCII, Cyrillic, Latin-1/Extended-A, Greek) for case-insensitive matching.
+[[nodiscard]] std::string to_lower_utf8(std::string_view text);
+
 /// Parses a time string ("90", "45.5", "01:30", "01:30.5", "1:02:03") into seconds.
 [[nodiscard]] std::optional<double> parse_seek_time_seconds(std::string_view text);
 

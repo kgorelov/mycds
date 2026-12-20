@@ -1285,14 +1285,6 @@ void RenderImageFileScreen(CdDisplayModel& model, bool just_entered) {
     }
 }
 
-std::string ToLowerAscii(const std::string& text) {
-    std::string out = text;
-    for (char& ch : out) {
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    }
-    return out;
-}
-
 void DrawHighlightedText(ImDrawList* draw_list,
                          ImVec2& pos,
                          const std::string& text,
@@ -1318,7 +1310,7 @@ void DrawHighlightedText(ImDrawList* draw_list,
         return;
     }
 
-    const std::string text_lower = ToLowerAscii(text);
+    const std::string text_lower = to_lower_utf8(text);
     std::size_t cursor = 0;
     while (cursor < text.size()) {
         const std::size_t match_pos = text_lower.find(query_lower, cursor);
@@ -1451,7 +1443,7 @@ void RenderLibraryScreen(CdDisplayModel& model, bool just_entered) {
         }
     }
 
-    const std::string query_lower = ToLowerAscii(library.search_query());
+    const std::string query_lower = to_lower_utf8(library.search_query());
     const ImU32 kMatchGreenCol = IsLightTheme()
         ? IM_COL32(12, 145, 62, 255)
         : IM_COL32(64, 230, 115, 255);

@@ -507,6 +507,27 @@ TEST(LibraryCatalogStateTests, SearchFilterAndSortWorkDeterministically) {
     EXPECT_GE(res[0]->addedDate, res[1]->addedDate);
 }
 
+TEST(LibraryCatalogStateTests, CyrillicSearchIsCaseInsensitive) {
+    LibraryCatalogState lib;
+
+    lib.set_search_query("морская");
+    auto res = lib.filtered_entries();
+    ASSERT_EQ(res.size(), 1u);
+    EXPECT_EQ(res[0]->album, "Морская");
+
+    lib.set_search_query("МУМИЙ ТРОЛЛЬ");
+    res = lib.filtered_entries();
+    ASSERT_EQ(res.size(), 1u);
+    EXPECT_EQ(res[0]->artist, "Мумий Тролль");
+
+    lib.set_search_query("владивосток");
+    res = lib.filtered_entries();
+    ASSERT_EQ(res.size(), 1u);
+    EXPECT_EQ(res[0]->album, "Морская");
+
+    EXPECT_EQ(to_lower_utf8("ЁЖ и Бобёр"), "ёж и бобёр");
+}
+
 TEST(DiskInfoStateTests, InlayCyclingAndEditorialSources) {
     DiskInfoState info;
     ASSERT_GE(info.inlay_slots().size(), 2u);

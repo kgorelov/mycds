@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <set>
@@ -13,11 +14,65 @@ namespace mycds::gui {
 
 namespace {
 
-std::string to_lower_ascii(std::string s) {
-    for (char& ch : s) {
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+std::uint32_t lowercase_codepoint(std::uint32_t cp) {
+    if (cp >= 'A' && cp <= 'Z') {
+        return cp + ('a' - 'A');
     }
-    return s;
+    if ((cp >= 0x00C0 && cp <= 0x00D6) || (cp >= 0x00D8 && cp <= 0x00DE)) {
+        return cp + 0x20;
+    }
+    if ((cp >= 0x0100 && cp <= 0x012E) ||
+        (cp >= 0x0132 && cp <= 0x0136) ||
+        (cp >= 0x014A && cp <= 0x0176)) {
+        return (cp % 2 == 0) ? (cp + 1) : cp;
+    }
+    if ((cp >= 0x0139 && cp <= 0x0147) ||
+        (cp >= 0x0179 && cp <= 0x017D)) {
+        return (cp % 2 == 1) ? (cp + 1) : cp;
+    }
+    if (cp == 0x0178) {
+        return 0x00FF;
+    }
+    if (cp >= 0x0391 && cp <= 0x03AB && cp != 0x03A2) {
+        return cp + 0x20;
+    }
+    if (cp >= 0x0400 && cp <= 0x040F) {
+        return cp + 0x50;
+    }
+    if (cp >= 0x0410 && cp <= 0x042F) {
+        return cp + 0x20;
+    }
+    if ((cp >= 0x0460 && cp <= 0x0480) ||
+        (cp >= 0x048A && cp <= 0x04BE) ||
+        (cp >= 0x04D0 && cp <= 0x04FE)) {
+        return (cp % 2 == 0) ? (cp + 1) : cp;
+    }
+    if (cp >= 0x04C1 && cp <= 0x04CD) {
+        return (cp % 2 == 1) ? (cp + 1) : cp;
+    }
+    return cp;
+}
+
+void append_utf8(std::string& out, std::uint32_t cp) {
+    if (cp <= 0x7F) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7FF) {
+        out.push_back(static_cast<char>(0xC0 | ((cp >> 6) & 0x1F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp <= 0xFFFF) {
+        out.push_back(static_cast<char>(0xE0 | ((cp >> 12) & 0x0F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | ((cp >> 18) & 0x07)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+std::string to_lower_ascii(std::string_view s) {
+    return to_lower_utf8(s);
 }
 
 std::filesystem::path default_start_directory() {
@@ -1051,6 +1106,61 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
         << "  \"library_view\": \"" << library_view_str << "\"\n"
         << "}\n";
     return out.good();
+}
+
+std::string to_lower_utf8(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const unsigned char b0 = static_cast<unsigned char>(text[i]);
+        if (b0 < 0x80) {
+            out.push_back(static_cast<char>(lowercase_codepoint(b0)));
+            ++i;
+            continue;
+        }
+        if ((b0 & 0xE0) == 0xC0 && i + 1 < text.size()) {
+            const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
+            if ((b1 & 0xC0) == 0x80) {
+                const std::uint32_t cp =
+                    (static_cast<std::uint32_t>(b0 & 0x1F) << 6) |
+                    static_cast<std::uint32_t>(b1 & 0x3F);
+                append_utf8(out, lowercase_codepoint(cp));
+                i += 2;
+                continue;
+            }
+        } else if ((b0 & 0xF0) == 0xE0 && i + 2 < text.size()) {
+            const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
+            const unsigned char b2 = static_cast<unsigned char>(text[i + 2]);
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+                const std::uint32_t cp =
+                    (static_cast<std::uint32_t>(b0 & 0x0F) << 12) |
+                    (static_cast<std::uint32_t>(b1 & 0x3F) << 6) |
+                    static_cast<std::uint32_t>(b2 & 0x3F);
+                append_utf8(out, lowercase_codepoint(cp));
+                i += 3;
+                continue;
+            }
+        } else if ((b0 & 0xF8) == 0xF0 && i + 3 < text.size()) {
+            const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
+            const unsigned char b2 = static_cast<unsigned char>(text[i + 2]);
+            const unsigned char b3 = static_cast<unsigned char>(text[i + 3]);
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+                const std::uint32_t cp =
+                    (static_cast<std::uint32_t>(b0 & 0x07) << 18) |
+                    (static_cast<std::uint32_t>(b1 & 0x3F) << 12) |
+                    (static_cast<std::uint32_t>(b2 & 0x3F) << 6) |
+                    static_cast<std::uint32_t>(b3 & 0x3F);
+                append_utf8(out, lowercase_codepoint(cp));
+                i += 4;
+                continue;
+            }
+        }
+        out.push_back(text[i]);
+        ++i;
+    }
+    return out;
 }
 
 std::optional<double> parse_seek_time_seconds(std::string_view text) {
