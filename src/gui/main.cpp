@@ -268,6 +268,17 @@ int main(int argc, char* argv[]) {
 
     std::array<ImFont*, 6> app_fonts{};
     app_fonts[0] = io.Fonts->AddFontDefaultVector();
+    {
+        ImFontConfig ext_cfg;
+        ext_cfg.MergeMode = true;
+        ext_cfg.PixelSnapH = true;
+        ext_cfg.ExtraSizeScale *= 1.015f;
+        io.Fonts->AddFontFromMemoryCompressedTTF(
+            mycds::gui::ProggyForeverExt_compressed_data,
+            static_cast<int>(mycds::gui::ProggyForeverExt_compressed_size),
+            0.0f,
+            &ext_cfg);
+    }
     merge_roboto_fallback();
     app_fonts[1] = io.Fonts->AddFontFromMemoryCompressedTTF(
         mycds::gui::RobotoMedium_compressed_data,
