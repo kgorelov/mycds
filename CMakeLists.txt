@@ -148,6 +148,7 @@ target_link_libraries(cdplayer PRIVATE
 
 # 6. GUI executable
 add_executable(mycds
+    src/gui/artwork_draw.cpp
     src/gui/cd_brushed_metal.cpp
     src/gui/cd_controls_widget.cpp
     src/gui/cd_cover_widget.cpp
@@ -312,6 +313,7 @@ if(GTest_FOUND)
     add_executable(cd_brushed_metal_tests
         tests/cd_brushed_metal_tests.cpp
         src/gui/cd_brushed_metal.cpp
+        src/gui/theme/theme_registry.cpp
     )
     target_compile_options(cd_brushed_metal_tests PRIVATE
         -Wall
@@ -352,6 +354,7 @@ if(GTest_FOUND)
 
     add_executable(cd_controls_widget_tests
         tests/cd_controls_widget_tests.cpp
+        src/gui/artwork_draw.cpp
         src/gui/cd_controls_widget.cpp
         src/gui/cd_cover_widget.cpp
         src/gui/cd_display_widget.cpp
