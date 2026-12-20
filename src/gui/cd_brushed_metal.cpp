@@ -56,22 +56,41 @@ CdBrushedMetal::~CdBrushedMetal() {
 }
 
 std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height, uint32_t seed, bool light_theme) {
+    SurfaceMaterialParams params;
+    if (light_theme) {
+        params.base_luminance = 194.0f;
+        params.min_luminance = 150.0f;
+        params.max_luminance = 232.0f;
+        params.grain_contrast = 1.15f;
+        params.tint_r = 0.97f;
+        params.tint_g = 0.99f;
+        params.tint_b = 1.03f;
+    } else {
+        params.base_luminance = 40.0f;
+        params.min_luminance = 10.0f;
+        params.max_luminance = 95.0f;
+        params.grain_contrast = 1.0f;
+        params.tint_r = 0.96f;
+        params.tint_g = 0.98f;
+        params.tint_b = 1.04f;
+    }
+    return GeneratePixels(width, height, params, seed);
+}
+
+std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height,
+                                                      const SurfaceMaterialParams& params,
+                                                      uint32_t seed) {
     if (width <= 0 || height <= 0) {
         return {};
     }
 
-    static std::vector<RgbaPixel> s_cached_default_dark_pixels;
-    static bool s_has_default_dark_cached = false;
-    static std::vector<RgbaPixel> s_cached_default_light_pixels;
-    static bool s_has_default_light_cached = false;
+    static std::vector<RgbaPixel> s_cached_default_pixels;
+    static SurfaceMaterialParams s_cached_default_params{};
+    static bool s_has_default_cached = false;
 
-    if (width == kDefaultTileSizeWidth && height == kDefaultTileSizeHeight && seed == 0x4D594344) {
-        if (!light_theme && s_has_default_dark_cached) {
-            return s_cached_default_dark_pixels;
-        }
-        if (light_theme && s_has_default_light_cached) {
-            return s_cached_default_light_pixels;
-        }
+    if (width == kDefaultTileSizeWidth && height == kDefaultTileSizeHeight &&
+        seed == 0x4D594344 && s_has_default_cached && s_cached_default_params == params) {
+        return s_cached_default_pixels;
     }
 
     std::vector<RgbaPixel> pixels(width * height);
@@ -129,11 +148,10 @@ std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height, uin
     }
 
     // 4. Evaluate half-quadrant and mirror symmetrically to all 4 quadrants
-    // Dark theme: cool charcoal (~40.0). Light theme: brushed stainless steel (~194.0).
-    const float base_lum = light_theme ? 194.0f : 40.0f;
-    const float min_lum = light_theme ? 150.0f : 10.0f;
-    const float max_lum = light_theme ? 232.0f : 95.0f;
-    const float grain_scale = light_theme ? 1.15f : 1.0f;
+    const float base_lum = params.base_luminance;
+    const float min_lum = params.min_luminance;
+    const float max_lum = params.max_luminance;
+    const float grain_scale = params.grain_contrast;
     for (int y = 0; y < half_y; ++y) {
         const float r_b = row_base[y];
         const float* row_g1 = &g1[y * kK1];
@@ -157,9 +175,9 @@ std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height, uin
             lum = std::clamp(lum, min_lum, max_lum);
 
             RgbaPixel px;
-            px.r = static_cast<uint8_t>(std::clamp(lum * (light_theme ? 0.97f : 0.96f), 0.0f, 255.0f));
-            px.g = static_cast<uint8_t>(std::clamp(lum * (light_theme ? 0.99f : 0.98f), 0.0f, 255.0f));
-            px.b = static_cast<uint8_t>(std::clamp(lum * (light_theme ? 1.03f : 1.04f), 0.0f, 255.0f));
+            px.r = static_cast<uint8_t>(std::clamp(lum * params.tint_r, 0.0f, 255.0f));
+            px.g = static_cast<uint8_t>(std::clamp(lum * params.tint_g, 0.0f, 255.0f));
+            px.b = static_cast<uint8_t>(std::clamp(lum * params.tint_b, 0.0f, 255.0f));
             px.a = 255;
 
             pixels[y * width + x] = px;
@@ -170,13 +188,9 @@ std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height, uin
     }
 
     if (width == kDefaultTileSizeWidth && height == kDefaultTileSizeHeight && seed == 0x4D594344) {
-        if (light_theme) {
-            s_cached_default_light_pixels = pixels;
-            s_has_default_light_cached = true;
-        } else {
-            s_cached_default_dark_pixels = pixels;
-            s_has_default_dark_cached = true;
-        }
+        s_cached_default_pixels = pixels;
+        s_cached_default_params = params;
+        s_has_default_cached = true;
     }
 
     return pixels;
@@ -231,7 +245,7 @@ bool CdBrushedMetal::Initialize(int width, int height) {
     width_ = width;
     height_ = height;
 
-    const std::vector<RgbaPixel> pixels = GeneratePixels(width_, height_, 0x4D594344, light_theme_);
+    const std::vector<RgbaPixel> pixels = GeneratePixels(width_, height_, material_params_, 0x4D594344);
     if (pixels.empty()) {
         return false;
     }
@@ -310,20 +324,53 @@ void CdBrushedMetal::InvalidateCache() {
     cache_dirty_ = true;
 }
 
-void CdBrushedMetal::SetLightTheme(bool light) {
-    if (light_theme_ == light) {
+void CdBrushedMetal::SetMaterialParams(const SurfaceMaterialParams& params, const ImVec4& clear_color) {
+    const bool same_params = (material_params_ == params);
+    const bool same_clear =
+        (clear_color_.x == clear_color.x &&
+         clear_color_.y == clear_color.y &&
+         clear_color_.z == clear_color.z &&
+         clear_color_.w == clear_color.w);
+    if (same_params && same_clear) {
         return;
     }
-    light_theme_ = light;
+    material_params_ = params;
+    clear_color_ = clear_color;
+    light_theme_ = (params.base_luminance >= 128.0f);
     cache_dirty_ = true;
-    if (initialized_ && texture_id_ != 0) {
-        const std::vector<RgbaPixel> pixels = GeneratePixels(width_, height_, 0x4D594344, light_theme_);
+    if (!same_params && initialized_ && texture_id_ != 0) {
+        const std::vector<RgbaPixel> pixels = GeneratePixels(width_, height_, material_params_, 0x4D594344);
         if (!pixels.empty()) {
             glBindTexture(GL_TEXTURE_2D, texture_id_);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width_, height_, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
             glBindTexture(GL_TEXTURE_2D, 0);
         }
     }
+}
+
+void CdBrushedMetal::SetLightTheme(bool light) {
+    SurfaceMaterialParams params;
+    ImVec4 clear_col;
+    if (light) {
+        params.base_luminance = 194.0f;
+        params.min_luminance = 150.0f;
+        params.max_luminance = 232.0f;
+        params.grain_contrast = 1.15f;
+        params.tint_r = 0.97f;
+        params.tint_g = 0.99f;
+        params.tint_b = 1.03f;
+        clear_col = ImVec4(0.75f, 0.77f, 0.80f, 1.0f);
+    } else {
+        params.base_luminance = 40.0f;
+        params.min_luminance = 10.0f;
+        params.max_luminance = 95.0f;
+        params.grain_contrast = 1.0f;
+        params.tint_r = 0.96f;
+        params.tint_g = 0.98f;
+        params.tint_b = 1.04f;
+        clear_col = ImVec4(0.08f, 0.08f, 0.09f, 1.0f);
+    }
+    SetMaterialParams(params, clear_col);
 }
 
 ImTextureRef CdBrushedMetal::GetButtonTextureRef() const {
@@ -418,7 +465,7 @@ bool CdBrushedMetal::RebuildCache(int width, int height) {
 
     glBindFramebuffer_fn(GL_FRAMEBUFFER, fbo_id_);
     glViewport(0, 0, width, height);
-    glClearColor(0.08f, 0.08f, 0.09f, 1.0f);
+    glClearColor(clear_color_.x, clear_color_.y, clear_color_.z, clear_color_.w);
     glClear(GL_COLOR_BUFFER_BIT);
 
     ImGui_ImplOpenGL3_RenderDrawData(&draw_data);

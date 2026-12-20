@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cd_display_model.h"
+#include "gui/theme/ui_theme.h"
 #include "imgui.h"
 
 namespace mycds::gui {
@@ -57,6 +58,7 @@ struct UiThemePalette {
 void SetActiveTheme(AppTheme theme);
 [[nodiscard]] AppTheme GetActiveTheme();
 [[nodiscard]] bool IsLightTheme();
+[[nodiscard]] const UiTheme& GetActiveUiTheme();
 [[nodiscard]] const UiThemePalette& GetThemePalette();
 
 // Shared hardware UI color palette for sockets, brushed-metal buttons, bevels, and cyan backlight

@@ -159,6 +159,7 @@ add_executable(mycds
     src/gui/cd_ui_style.cpp
     src/gui/cd_volume_meter_widget.cpp
     src/gui/eject_menu_state.cpp
+    src/gui/theme/theme_registry.cpp
     src/gui/main.cpp
 )
 
@@ -328,6 +329,27 @@ if(GTest_FOUND)
     )
     add_test(NAME cd_brushed_metal_tests COMMAND cd_brushed_metal_tests)
 
+    add_executable(ui_theme_tests
+        tests/ui_theme_tests.cpp
+        src/gui/theme/theme_registry.cpp
+        src/gui/cd_brushed_metal.cpp
+    )
+    target_compile_options(ui_theme_tests PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+    )
+    target_include_directories(ui_theme_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/external/imgui"
+    )
+    target_link_libraries(ui_theme_tests PRIVATE
+        imgui
+        OpenGL::GL
+        GTest::gtest_main
+    )
+    add_test(NAME ui_theme_tests COMMAND ui_theme_tests)
+
     add_executable(cd_controls_widget_tests
         tests/cd_controls_widget_tests.cpp
         src/gui/cd_controls_widget.cpp
@@ -340,6 +362,7 @@ if(GTest_FOUND)
         src/gui/cd_ui_style.cpp
         src/gui/cd_brushed_metal.cpp
         src/gui/eject_menu_state.cpp
+        src/gui/theme/theme_registry.cpp
     )
     target_compile_options(cd_controls_widget_tests PRIVATE
         -Wall

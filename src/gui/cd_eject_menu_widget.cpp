@@ -467,11 +467,12 @@ void RenderCdLoadScreen(CdDisplayModel& model) {
 
 struct ScopedSearchBarStyle {
     ScopedSearchBarStyle() {
+        const auto& content = GetActiveUiTheme().content;
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.5f);
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.18f, 0.72f, 0.95f, 0.85f));
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.08f, 0.11f, 0.14f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.10f, 0.15f, 0.20f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.12f, 0.18f, 0.25f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, content.input_border);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, content.input_bg);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, content.input_bg_hovered);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, content.input_bg_active);
     }
     ~ScopedSearchBarStyle() {
         ImGui::PopStyleColor(4);

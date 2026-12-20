@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "cd_brushed_metal.h"
+#include "gui/theme/theme_registry.h"
 
 namespace mycds::gui {
 
@@ -94,30 +95,9 @@ constexpr UiThemePalette kLightPalette{
 
 void SetActiveTheme(AppTheme theme) {
     g_active_theme = theme;
-    GetBrushedMetal().SetLightTheme(theme == AppTheme::Light);
-
-    if (ImGui::GetCurrentContext() != nullptr) {
-        if (theme == AppTheme::Light) {
-            ImGui::StyleColorsLight();
-            ImGuiStyle& style = ImGui::GetStyle();
-            style.Colors[ImGuiCol_Text] = ImVec4(0.10f, 0.12f, 0.16f, 1.0f);
-            style.Colors[ImGuiCol_TextDisabled] = ImVec4(0.32f, 0.36f, 0.44f, 1.0f);
-            style.Colors[ImGuiCol_FrameBg] = ImVec4(0.84f, 0.87f, 0.91f, 0.95f);
-            style.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.76f, 0.83f, 0.92f, 1.0f);
-            style.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.66f, 0.77f, 0.91f, 1.0f);
-            style.Colors[ImGuiCol_CheckMark] = ImVec4(0.06f, 0.42f, 0.88f, 1.0f);
-            style.Colors[ImGuiCol_Button] = ImVec4(0.78f, 0.82f, 0.88f, 0.95f);
-            style.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.68f, 0.78f, 0.92f, 1.0f);
-            style.Colors[ImGuiCol_ButtonActive] = ImVec4(0.54f, 0.68f, 0.88f, 1.0f);
-            style.Colors[ImGuiCol_Header] = ImVec4(0.74f, 0.83f, 0.95f, 0.90f);
-            style.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.62f, 0.76f, 0.94f, 0.95f);
-            style.Colors[ImGuiCol_HeaderActive] = ImVec4(0.48f, 0.68f, 0.92f, 1.0f);
-            style.Colors[ImGuiCol_PopupBg] = ImVec4(0.91f, 0.93f, 0.96f, 0.98f);
-            style.Colors[ImGuiCol_Border] = ImVec4(0.56f, 0.60f, 0.68f, 0.85f);
-        } else {
-            ImGui::StyleColorsDark();
-        }
-    }
+    const UiTheme& ui_theme = GetActiveUiTheme();
+    GetBrushedMetal().SetMaterialParams(ui_theme.chassis.metal, ui_theme.chassis.window_clear_color);
+    ApplyImGuiThemeColors(ui_theme);
 }
 
 AppTheme GetActiveTheme() {
@@ -126,6 +106,11 @@ AppTheme GetActiveTheme() {
 
 bool IsLightTheme() {
     return g_active_theme == AppTheme::Light;
+}
+
+const UiTheme& GetActiveUiTheme() {
+    const char* id = (g_active_theme == AppTheme::Light) ? "light" : "dark";
+    return GetThemeRegistry().get_theme_or_default(id);
 }
 
 const UiThemePalette& GetThemePalette() {

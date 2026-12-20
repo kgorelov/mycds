@@ -870,7 +870,8 @@ int main(int argc, char* argv[]) {
         int fb_height = 0;
         SDL_GetWindowSizeInPixels(window, &fb_width, &fb_height);
         glViewport(0, 0, fb_width, fb_height);
-        glClearColor(0.08f, 0.08f, 0.09f, 1.0f);
+        const ImVec4 clear_col = mycds::gui::GetActiveUiTheme().chassis.window_clear_color;
+        glClearColor(clear_col.x, clear_col.y, clear_col.z, clear_col.w);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         SDL_GL_SwapWindow(window);

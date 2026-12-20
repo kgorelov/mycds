@@ -5,6 +5,7 @@
 
 #include <SDL3/SDL_opengl.h>
 #include <SDL3/SDL_opengl_glext.h>
+#include "gui/theme/ui_theme.h"
 #include "imgui.h"
 
 namespace mycds::gui {
@@ -49,6 +50,9 @@ public:
 
     // FBO Caching API
     void InvalidateCache();
+    void SetMaterialParams(const SurfaceMaterialParams& params,
+                           const ImVec4& clear_color = ImVec4(0.08f, 0.08f, 0.09f, 1.0f));
+    const SurfaceMaterialParams& GetMaterialParams() const { return material_params_; }
     void SetLightTheme(bool light);
     bool IsLightTheme() const { return light_theme_; }
     bool RebuildCache(int width, int height);
@@ -64,6 +68,9 @@ public:
     void RenderPanelChassis(ImDrawList* draw_list, const ImVec2& min_pos, const ImVec2& max_pos, float rounding = 8.0f);
     void RenderChassisBolt(ImDrawList* draw_list, const ImVec2& center, float radius = 7.0f);
 
+    static std::vector<RgbaPixel> GeneratePixels(int width, int height,
+                                                 const SurfaceMaterialParams& params,
+                                                 uint32_t seed = 0x4D594344);
     static std::vector<RgbaPixel> GeneratePixels(int width, int height, uint32_t seed = 0x4D594344, bool light_theme = false);
     static std::vector<RgbaPixel> GenerateButtonGrainPixels(int width = 64, int height = 64, uint32_t seed = 0x42544E31);
 
@@ -82,6 +89,8 @@ private:
     int cached_height_{0};
     bool cache_dirty_{true};
     bool light_theme_{false};
+    SurfaceMaterialParams material_params_{};
+    ImVec4 clear_color_{0.08f, 0.08f, 0.09f, 1.0f};
 };
 
 CdBrushedMetal& GetBrushedMetal();
