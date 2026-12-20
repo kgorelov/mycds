@@ -184,6 +184,23 @@ TEST(CdBrushedMetalTests, FboCacheCreationWithGlContext) {
     EXPECT_TRUE(metal.IsCacheValid());
     EXPECT_EQ(metal.GetCachedWidth(), 800);
     EXPECT_EQ(metal.GetCachedHeight(), 600);
+    EXPECT_EQ(metal.GetCachedLogicalWidth(), 800);
+    EXPECT_EQ(metal.GetCachedLogicalHeight(), 600);
+
+    // Rebuild with density scale (0.5x and 1.2x)
+    EXPECT_TRUE(metal.RebuildCache(800, 600, ImVec2(0.5f, 0.5f), theme));
+    EXPECT_TRUE(metal.IsCacheValid());
+    EXPECT_EQ(metal.GetCachedWidth(), 400);
+    EXPECT_EQ(metal.GetCachedHeight(), 300);
+    EXPECT_EQ(metal.GetCachedLogicalWidth(), 800);
+    EXPECT_EQ(metal.GetCachedLogicalHeight(), 600);
+
+    EXPECT_TRUE(metal.RebuildCache(800, 600, ImVec2(1.2f, 1.2f), theme));
+    EXPECT_TRUE(metal.IsCacheValid());
+    EXPECT_EQ(metal.GetCachedWidth(), 960);
+    EXPECT_EQ(metal.GetCachedHeight(), 720);
+    EXPECT_EQ(metal.GetCachedLogicalWidth(), 800);
+    EXPECT_EQ(metal.GetCachedLogicalHeight(), 600);
 
     metal.Shutdown();
     EXPECT_EQ(metal.GetCachedTextureId(), 0u);

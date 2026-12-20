@@ -290,6 +290,8 @@ void CdBrushedMetal::DestroyFbo() {
     }
     cached_width_ = 0;
     cached_height_ = 0;
+    cached_logical_width_ = 0;
+    cached_logical_height_ = 0;
     cache_dirty_ = true;
 }
 
@@ -344,7 +346,12 @@ ImTextureRef CdBrushedMetal::GetCachedTextureRef() const {
 }
 
 bool CdBrushedMetal::RebuildCache(int width, int height, const UiTheme& theme) {
-    if (width <= 0 || height <= 0) {
+    return RebuildCache(width, height, ImVec2(1.0f, 1.0f), theme);
+}
+
+bool CdBrushedMetal::RebuildCache(int logical_width, int logical_height,
+                                  const ImVec2& fb_scale, const UiTheme& theme) {
+    if (logical_width <= 0 || logical_height <= 0) {
         return false;
     }
 
@@ -356,7 +363,12 @@ bool CdBrushedMetal::RebuildCache(int width, int height, const UiTheme& theme) {
         return false;
     }
 
-    if (cached_width_ != width || cached_height_ != height || cached_texture_id_ == 0 || fbo_id_ == 0) {
+    const float scale_x = (fb_scale.x > 0.0f) ? fb_scale.x : 1.0f;
+    const float scale_y = (fb_scale.y > 0.0f) ? fb_scale.y : 1.0f;
+    const int fb_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(logical_width) * scale_x)));
+    const int fb_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(logical_height) * scale_y)));
+
+    if (cached_width_ != fb_w || cached_height_ != fb_h || cached_texture_id_ == 0 || fbo_id_ == 0) {
         DestroyFbo();
 
         glGenTextures(1, &cached_texture_id_);
@@ -369,7 +381,7 @@ bool CdBrushedMetal::RebuildCache(int width, int height, const UiTheme& theme) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, fb_w, fb_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glBindTexture(GL_TEXTURE_2D, 0);
 
         glGenFramebuffers_fn(1, &fbo_id_);
@@ -392,20 +404,26 @@ bool CdBrushedMetal::RebuildCache(int width, int height, const UiTheme& theme) {
             return false;
         }
 
-        cached_width_ = width;
-        cached_height_ = height;
+        cached_width_ = fb_w;
+        cached_height_ = fb_h;
     }
 
-    // Build the draw list for the background faceplate
+    cached_logical_width_ = logical_width;
+    cached_logical_height_ = logical_height;
+
+    const float lw = static_cast<float>(logical_width);
+    const float lh = static_cast<float>(logical_height);
+
+    // Build the draw list for the background faceplate in logical coordinates
     ImDrawList draw_list(ImGui::GetDrawListSharedData());
     draw_list._ResetForNewFrame();
-    draw_list.PushClipRect(ImVec2(0.0f, 0.0f), ImVec2(static_cast<float>(width), static_cast<float>(height)), false);
+    draw_list.PushClipRect(ImVec2(0.0f, 0.0f), ImVec2(lw, lh), false);
     ImGuiIO& io = ImGui::GetIO();
     if (io.Fonts && io.Fonts->IsBuilt()) {
         draw_list.PushTexture(io.Fonts->TexRef);
     }
 
-    RenderBackgroundDirect(&draw_list, ImVec2(0.0f, 0.0f), ImVec2(static_cast<float>(width), static_cast<float>(height)), theme);
+    RenderBackgroundDirect(&draw_list, ImVec2(0.0f, 0.0f), ImVec2(lw, lh), theme);
 
     if (io.Fonts && io.Fonts->IsBuilt()) {
         draw_list.PopTexture();
@@ -416,8 +434,8 @@ bool CdBrushedMetal::RebuildCache(int width, int height, const UiTheme& theme) {
     draw_data.Valid = true;
     draw_data.AddDrawList(&draw_list);
     draw_data.DisplayPos = ImVec2(0.0f, 0.0f);
-    draw_data.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
-    draw_data.FramebufferScale = ImVec2(1.0f, 1.0f);
+    draw_data.DisplaySize = ImVec2(lw, lh);
+    draw_data.FramebufferScale = ImVec2(scale_x, scale_y);
 
     // Save previous framebuffer and viewport state
     GLint prev_fbo = 0;
@@ -427,7 +445,7 @@ bool CdBrushedMetal::RebuildCache(int width, int height, const UiTheme& theme) {
 
     const ImVec4 clear_col = theme.chassis.window_clear_color;
     glBindFramebuffer_fn(GL_FRAMEBUFFER, fbo_id_);
-    glViewport(0, 0, width, height);
+    glViewport(0, 0, fb_w, fb_h);
     glClearColor(clear_col.x, clear_col.y, clear_col.z, clear_col.w);
     glClear(GL_COLOR_BUFFER_BIT);
 
@@ -494,11 +512,22 @@ void CdBrushedMetal::RenderBackground(ImDrawList* draw_list, const ImVec2& scree
         return;
     }
 
-    const int target_w = static_cast<int>(screen_size.x);
-    const int target_h = static_cast<int>(screen_size.y);
+    const int logical_w = static_cast<int>(screen_size.x);
+    const int logical_h = static_cast<int>(screen_size.y);
 
-    if (cache_dirty_ || cached_texture_id_ == 0 || cached_width_ != target_w || cached_height_ != target_h) {
-        RebuildCache(target_w, target_h, theme);
+    ImVec2 fb_scale(1.0f, 1.0f);
+    if (ImGui::GetCurrentContext() != nullptr) {
+        const ImVec2 io_scale = ImGui::GetIO().DisplayFramebufferScale;
+        fb_scale.x = (io_scale.x > 0.0f) ? io_scale.x : 1.0f;
+        fb_scale.y = (io_scale.y > 0.0f) ? io_scale.y : 1.0f;
+    }
+    const int target_fb_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(logical_w) * fb_scale.x)));
+    const int target_fb_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(logical_h) * fb_scale.y)));
+
+    if (cache_dirty_ || cached_texture_id_ == 0 ||
+        cached_width_ != target_fb_w || cached_height_ != target_fb_h ||
+        cached_logical_width_ != logical_w || cached_logical_height_ != logical_h) {
+        RebuildCache(logical_w, logical_h, fb_scale, theme);
     }
 
     if (cached_texture_id_ != 0) {

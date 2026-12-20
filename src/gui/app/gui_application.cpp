@@ -1,6 +1,7 @@
 #include "gui/app/gui_application.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <iostream>
 #include <memory>
@@ -12,6 +13,7 @@
 
 #include "gui/app/font_manager.h"
 #include "gui/app/input_shortcuts.h"
+#include "gui/cd_layout.h"
 #include "gui/engine/engine_registry.h"
 #include "gui/engine/ui_engine.h"
 #include "gui/state/gui_session_state.h"
@@ -33,24 +35,27 @@ struct BorderlessHitTestState {
     bool is_wayland{false};
     bool allow_drag{false};
     LayoutMode layout_mode{LayoutMode::Dynamic};
+    float ui_scale{1.0f};
 };
 
-bool is_in_bottom_right_resize_corner(SDL_Window* window, int x, int y) {
+bool is_in_bottom_right_resize_corner(SDL_Window* window, int x, int y, float ui_scale) {
     if (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) {
         return false;
     }
     int w = 0;
     int h = 0;
     SDL_GetWindowSize(window, &w, &h);
-    return x >= (w - kBorderlessResizeCornerSize) &&
-           y >= (h - kBorderlessResizeCornerSize);
+    const int corner_px = std::max(12, static_cast<int>(std::lround(kBorderlessResizeCornerSize * ui_scale)));
+    return x >= (w - corner_px) &&
+           y >= (h - corner_px);
 }
 
 SDL_HitTestResult SDLCALL borderless_hit_test(SDL_Window* win,
                                               const SDL_Point* area,
                                               void* data) {
     const auto* state = static_cast<const BorderlessHitTestState*>(data);
-    if (is_in_bottom_right_resize_corner(win, area->x, area->y)) {
+    const float ui_scale = state ? state->ui_scale : 1.0f;
+    if (is_in_bottom_right_resize_corner(win, area->x, area->y, ui_scale)) {
         if (state) {
             if (state->layout_mode == LayoutMode::Horizontal) {
                 return SDL_HITTEST_RESIZE_RIGHT;
@@ -70,11 +75,14 @@ SDL_HitTestResult SDLCALL borderless_hit_test(SDL_Window* win,
 void apply_window_layout_geometry(SDL_Window* window,
                                   const IUiEngine& engine,
                                   LayoutMode layout_mode,
+                                  float ui_scale,
                                   BorderlessHitTestState& hit_test_state,
                                   bool reset_to_default_size) {
-    const WindowLayoutGeometry geom = engine.compute_window_geometry(
-        layout_mode, ImGui::GetCurrentContext() ? ImGui::GetStyle().ItemSpacing.y : 4.0f);
+    const float item_spacing_y = ImGui::GetCurrentContext() ? ImGui::GetStyle().ItemSpacing.y : 4.0f;
+    const WindowLayoutGeometry geom = scale_window_layout_geometry(
+        engine.compute_window_geometry(layout_mode, item_spacing_y), ui_scale);
     hit_test_state.layout_mode = layout_mode;
+    hit_test_state.ui_scale = ui_scale;
 
     SDL_SetWindowMinimumSize(window, geom.min_width, geom.min_height);
     SDL_SetWindowMaximumSize(window, geom.max_width, geom.max_height);
@@ -82,6 +90,45 @@ void apply_window_layout_geometry(SDL_Window* window,
     if (reset_to_default_size && layout_mode != LayoutMode::Dynamic) {
         SDL_SetWindowSize(window, geom.default_width, geom.default_height);
     }
+}
+
+void apply_wm_safe_window_scale(SDL_Window* window,
+                                const IUiEngine& engine,
+                                LayoutMode layout_mode,
+                                float old_scale,
+                                float new_scale,
+                                BorderlessHitTestState& hit_test_state) {
+    const float item_spacing_y = ImGui::GetCurrentContext() ? ImGui::GetStyle().ItemSpacing.y : 4.0f;
+    const WindowLayoutGeometry geom = scale_window_layout_geometry(
+        engine.compute_window_geometry(layout_mode, item_spacing_y), new_scale);
+    hit_test_state.layout_mode = layout_mode;
+    hit_test_state.ui_scale = new_scale;
+
+    int cur_w = geom.default_width;
+    int cur_h = geom.default_height;
+    SDL_GetWindowSize(window, &cur_w, &cur_h);
+
+    const float ratio = (old_scale > 0.0f) ? (new_scale / old_scale) : 1.0f;
+    int target_w = std::max(geom.min_width, static_cast<int>(std::lround(static_cast<float>(cur_w) * ratio)));
+    int target_h = std::max(geom.min_height, static_cast<int>(std::lround(static_cast<float>(cur_h) * ratio)));
+    if (geom.max_width > 0) {
+        target_w = std::min(target_w, geom.max_width);
+    }
+    if (geom.max_height > 0) {
+        target_h = std::min(target_h, geom.max_height);
+    }
+
+    // Temporarily relax constraints so X11/Wayland allow shrinking below old min or growing above old locked max.
+    SDL_SetWindowMinimumSize(window, 1, 1);
+    SDL_SetWindowMaximumSize(window, 0, 0);
+
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+    if ((flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)) == 0) {
+        SDL_SetWindowSize(window, target_w, target_h);
+    }
+
+    SDL_SetWindowMinimumSize(window, geom.min_width, geom.min_height);
+    SDL_SetWindowMaximumSize(window, geom.max_width, geom.max_height);
 }
 
 } // namespace
@@ -121,8 +168,11 @@ int GuiApplication::run() {
     if (startup_settings.borderless_window) {
         window_flags |= SDL_WINDOW_BORDERLESS;
     }
-    const WindowLayoutGeometry startup_geom =
-        active_engine->compute_window_geometry(startup_settings.layout_mode, 4.0f);
+    int current_ui_scale_percent = normalize_ui_scale_percent(startup_settings.ui_scale_percent);
+    float current_scale = ui_scale_factor(current_ui_scale_percent);
+
+    const WindowLayoutGeometry startup_geom = scale_window_layout_geometry(
+        active_engine->compute_window_geometry(startup_settings.layout_mode, 4.0f), current_scale);
     SDL_Window* window = SDL_CreateWindow(
         "MyCDs", startup_geom.default_width, startup_geom.default_height, window_flags);
     if (!window) {
@@ -136,8 +186,9 @@ int GuiApplication::run() {
         .is_wayland = (video_driver != nullptr && std::string_view(video_driver) == "wayland"),
         .allow_drag = false,
         .layout_mode = startup_settings.layout_mode,
+        .ui_scale = current_scale,
     };
-    apply_window_layout_geometry(window, *active_engine, startup_settings.layout_mode, hit_test_state, false);
+    apply_window_layout_geometry(window, *active_engine, startup_settings.layout_mode, current_scale, hit_test_state, false);
     bool current_borderless = startup_settings.borderless_window;
     if (current_borderless) {
         SDL_SetWindowHitTest(window, borderless_hit_test, &hit_test_state);
@@ -259,7 +310,7 @@ int GuiApplication::run() {
                 current_engine_id = std::string(active_engine->descriptor().id);
                 active_engine->initialize_gl_resources();
                 active_engine->on_theme_changed(*active_theme);
-                apply_window_layout_geometry(window, *active_engine, s.layout_mode, hit_test_state, true);
+                apply_window_layout_geometry(window, *active_engine, s.layout_mode, current_scale, hit_test_state, true);
             }
         }
         const UiTheme& resolved_theme = GetThemeRegistry().get_theme_or_default(s.theme_id);
@@ -280,7 +331,18 @@ int GuiApplication::run() {
         }
         if (s.layout_mode != current_layout_mode) {
             current_layout_mode = s.layout_mode;
-            apply_window_layout_geometry(window, *active_engine, current_layout_mode, hit_test_state, true);
+            apply_window_layout_geometry(window, *active_engine, current_layout_mode, current_scale, hit_test_state, true);
+        }
+        const int target_scale_percent = normalize_ui_scale_percent(s.ui_scale_percent);
+        if (target_scale_percent != current_ui_scale_percent) {
+            const float old_scale = current_scale;
+            current_ui_scale_percent = target_scale_percent;
+            current_scale = ui_scale_factor(current_ui_scale_percent);
+            apply_wm_safe_window_scale(window, *active_engine, current_layout_mode, old_scale, current_scale, hit_test_state);
+            int pw = 0;
+            int ph = 0;
+            SDL_GetWindowSizeInPixels(window, &pw, &ph);
+            active_engine->on_window_resized(pw, ph);
         }
     };
 
@@ -298,7 +360,14 @@ int GuiApplication::run() {
     constexpr Uint64 kInteractiveGracePeriodMs = 250;
 
     auto process_event = [&](const SDL_Event& ev) {
-        ImGui_ImplSDL3_ProcessEvent(&ev);
+        SDL_Event scaled_ev = ev;
+        if (current_scale != 1.0f && scaled_ev.type == SDL_EVENT_MOUSE_MOTION) {
+            scaled_ev.motion.x /= current_scale;
+            scaled_ev.motion.y /= current_scale;
+            scaled_ev.motion.xrel /= current_scale;
+            scaled_ev.motion.yrel /= current_scale;
+        }
+        ImGui_ImplSDL3_ProcessEvent(&scaled_ev);
 
         if (ev.type == SDL_EVENT_QUIT) {
             running = false;
@@ -393,8 +462,37 @@ int GuiApplication::run() {
 
         sync_settings();
 
+        if (io.WantSetMousePos && current_scale != 1.0f) {
+            io.MousePos.x *= current_scale;
+            io.MousePos.y *= current_scale;
+        }
+
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
+
+        if (current_scale != 1.0f) {
+            if (SDL_GetMouseFocus() == nullptr &&
+                SDL_GetKeyboardFocus() == window &&
+                io.MousePos.x > -FLT_MAX * 0.5f &&
+                io.MousePos.y > -FLT_MAX * 0.5f) {
+                float global_x = 0.0f;
+                float global_y = 0.0f;
+                const SDL_MouseButtonFlags buttons = SDL_GetGlobalMouseState(&global_x, &global_y);
+                if (buttons == 0) {
+                    int wx = 0;
+                    int wy = 0;
+                    SDL_GetWindowPosition(window, &wx, &wy);
+                    io.AddMousePosEvent(
+                        (global_x - static_cast<float>(wx)) / current_scale,
+                        (global_y - static_cast<float>(wy)) / current_scale);
+                }
+            }
+            io.DisplaySize.x /= current_scale;
+            io.DisplaySize.y /= current_scale;
+            io.DisplayFramebufferScale.x *= current_scale;
+            io.DisplayFramebufferScale.y *= current_scale;
+        }
+
         ImGui::NewFrame();
 
         HandlePlayerShortcuts(session, io, running);
@@ -448,9 +546,9 @@ int GuiApplication::run() {
 
         if (current_borderless && !hit_test_state.is_wayland) {
             const ImVec2 mouse_pos = ImGui::GetMousePos();
-            const int local_x = static_cast<int>(mouse_pos.x - viewport->WorkPos.x);
-            const int local_y = static_cast<int>(mouse_pos.y - viewport->WorkPos.y);
-            const bool in_resize_corner = is_in_bottom_right_resize_corner(window, local_x, local_y);
+            const int local_x = static_cast<int>(std::lround((mouse_pos.x - viewport->WorkPos.x) * current_scale));
+            const int local_y = static_cast<int>(std::lround((mouse_pos.y - viewport->WorkPos.y) * current_scale));
+            const bool in_resize_corner = is_in_bottom_right_resize_corner(window, local_x, local_y, current_scale);
             const bool window_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
 
             if (can_window_interact && window_hovered && !in_resize_corner &&

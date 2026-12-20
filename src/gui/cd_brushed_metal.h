@@ -54,10 +54,13 @@ public:
                            const ImVec4& clear_color = ImVec4(0.08f, 0.08f, 0.09f, 1.0f));
     const SurfaceMaterialParams& GetMaterialParams() const { return material_params_; }
     bool RebuildCache(int width, int height, const UiTheme& theme);
+    bool RebuildCache(int logical_width, int logical_height, const ImVec2& fb_scale, const UiTheme& theme);
     GLuint GetCachedTextureId() const { return cached_texture_id_; }
     GLuint GetFboId() const { return fbo_id_; }
     int GetCachedWidth() const { return cached_width_; }
     int GetCachedHeight() const { return cached_height_; }
+    int GetCachedLogicalWidth() const { return cached_logical_width_; }
+    int GetCachedLogicalHeight() const { return cached_logical_height_; }
     bool IsCacheValid() const { return cached_texture_id_ != 0 && !cache_dirty_; }
     ImTextureRef GetCachedTextureRef() const;
 
@@ -89,6 +92,8 @@ private:
     GLuint cached_texture_id_{0};
     int cached_width_{0};
     int cached_height_{0};
+    int cached_logical_width_{0};
+    int cached_logical_height_{0};
     bool cache_dirty_{true};
     SurfaceMaterialParams material_params_{};
     ImVec4 clear_color_{0.08f, 0.08f, 0.09f, 1.0f};

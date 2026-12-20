@@ -289,3 +289,37 @@ TEST(UiScaleGeometryTests, ScalesDynamicHorizontalAndVerticalConstraints) {
     EXPECT_EQ(vert_120.max_width, vert_120.min_width);
     EXPECT_EQ(vert_120.max_height, LayoutConstants::kUnconstrainedMaxSize);
 }
+
+TEST_F(UiEngineTest, HiFiRackEngineRendersAcrossUiScalesHeadless) {
+    HiFiRackEngine engine;
+    GuiSessionState session;
+    const UiTheme theme = MakeDarkTheme();
+    ImGuiIO& io = ImGui::GetIO();
+
+    for (int scale_percent = kMinUiScalePercent; scale_percent <= kMaxUiScalePercent; scale_percent += kUiScaleStepPercent) {
+        const float scale = ui_scale_factor(scale_percent);
+        io.DisplaySize = ImVec2(1504.0f, 720.0f);
+        io.DisplayFramebufferScale = ImVec2(scale, scale);
+
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::Begin("ScaleRenderTest", nullptr, ImGuiWindowFlags_NoDecoration);
+
+        engine.render(session, UiFrameContext{
+            .theme = theme,
+            .viewport_pos = ImVec2(0, 0),
+            .viewport_size = io.DisplaySize,
+            .borderless_window = true,
+            .window_maximized = false,
+            .delta_time_seconds = 1.0 / 60.0,
+        });
+
+        EXPECT_GT(ImGui::GetWindowDrawList()->VtxBuffer.size(), 0)
+            << "Failed at scale " << scale_percent << "%";
+        ImGui::End();
+        ImGui::Render();
+    }
+
+    io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+}
