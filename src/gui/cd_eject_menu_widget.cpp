@@ -2154,67 +2154,59 @@ void RenderSettingsScreen(CdDisplayModel& model) {
     };
     constexpr int kNumTabs = static_cast<int>(sizeof(kTabs) / sizeof(kTabs[0]));
 
-    int requested_tab = -1;
     const ImGuiIO& io = ImGui::GetIO();
     if (io.KeyCtrl && !io.KeyAlt && !io.KeySuper) {
         if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)) {
-            requested_tab = (active_tab + kNumTabs - 1) % kNumTabs;
+            active_tab = (active_tab + kNumTabs - 1) % kNumTabs;
         } else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) {
-            requested_tab = (active_tab + 1) % kNumTabs;
+            active_tab = (active_tab + 1) % kNumTabs;
         }
     }
 
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
-    ImGui::BeginChild("##SettingsScroll", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_NoBackground);
-    {
-        AppSettings settings = model.app_settings();
-        bool changed = false;
+    AppSettings settings = model.app_settings();
+    bool changed = false;
 
-        if (IsLightTheme()) {
-            ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.78f, 0.82f, 0.88f, 0.95f));
-            ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(0.64f, 0.76f, 0.92f, 0.95f));
-            ImGui::PushStyleColor(ImGuiCol_TabSelected, ImVec4(0.56f, 0.72f, 0.92f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_TabDimmed, ImVec4(0.82f, 0.85f, 0.90f, 0.90f));
-            ImGui::PushStyleColor(ImGuiCol_TabDimmedSelected, ImVec4(0.66f, 0.78f, 0.92f, 0.95f));
-        } else {
-            ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0.11f, 0.13f, 0.17f, 0.95f));
-            ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(0.16f, 0.30f, 0.38f, 0.95f));
-            ImGui::PushStyleColor(ImGuiCol_TabSelected, ImVec4(0.12f, 0.42f, 0.52f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_TabDimmed, ImVec4(0.09f, 0.11f, 0.14f, 0.90f));
-            ImGui::PushStyleColor(ImGuiCol_TabDimmedSelected, ImVec4(0.12f, 0.32f, 0.40f, 0.95f));
-        }
-
-        if (ImGui::BeginTabBar("##SettingsTabs", ImGuiTabBarFlags_None)) {
-            for (int i = 0; i < kNumTabs; ++i) {
-                const ImGuiTabItemFlags flags =
-                    (requested_tab == i) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-                if (ImGui::BeginTabItem(kTabs[i].label, nullptr, flags)) {
-                    active_tab = i;
-                    kTabs[i].render(settings, changed);
-                    ImGui::EndTabItem();
-                }
-            }
-            ImGui::EndTabBar();
-        }
-
-        ImGui::PopStyleColor(5);
-
-        if (changed) {
-            model.set_app_settings(settings);
-            const auto cfg_path = default_settings_path();
-            if (save_app_settings(cfg_path, settings)) {
-                status_msg = "Settings saved to " + cfg_path.string();
-            } else {
-                status_msg = "Settings updated in memory (could not write " + cfg_path.string() + ").";
-            }
-        }
-
-        if (!status_msg.empty()) {
-            ImGui::Spacing();
-            ImGui::TextColored(ImVec4(0.25f, 0.90f, 0.45f, 1.0f), "%s", status_msg.c_str());
+    constexpr float kTabW = 160.0f;
+    constexpr float kTabH = 36.0f;
+    constexpr float kTabGap = 10.0f;
+    const ImVec2 tab_pos = ImGui::GetCursorScreenPos();
+    for (int i = 0; i < kNumTabs; ++i) {
+        char id_buf[32];
+        std::snprintf(id_buf, sizeof(id_buf), "##SettingsTab%d", i);
+        const ImVec2 btn_pos(tab_pos.x + static_cast<float>(i) * (kTabW + kTabGap), tab_pos.y);
+        if (RenderHardwareTextButton(id_buf, kTabs[i].label, btn_pos, ImVec2(kTabW, kTabH), active_tab == i)) {
+            active_tab = i;
         }
     }
+    ImGui::SetCursorScreenPos(ImVec2(tab_pos.x, tab_pos.y + kTabH + 10.0f));
+
+    const float status_h = status_msg.empty() ? 0.0f : (ImGui::GetTextLineHeightWithSpacing() + 8.0f);
+    const float content_h = std::max(120.0f, ImGui::GetContentRegionAvail().y - status_h);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, EjectChildBgColor());
+    ImGui::BeginChild("##SettingsTabContent", ImVec2(0.0f, content_h), true);
+    {
+        kTabs[active_tab].render(settings, changed);
+    }
     ImGui::EndChild();
+    ImGui::PopStyleColor();
+
+    if (changed) {
+        model.set_app_settings(settings);
+        const auto cfg_path = default_settings_path();
+        if (save_app_settings(cfg_path, settings)) {
+            status_msg = "Settings saved to " + cfg_path.string();
+        } else {
+            status_msg = "Settings updated in memory (could not write " + cfg_path.string() + ").";
+        }
+    }
+
+    if (!status_msg.empty()) {
+        ImGui::Spacing();
+        ImGui::TextColored(
+            IsLightTheme() ? ImVec4(0.06f, 0.52f, 0.22f, 1.0f) : ImVec4(0.25f, 0.90f, 0.45f, 1.0f),
+            "%s", status_msg.c_str());
+    }
     ImGui::PopFont();
 }
 
