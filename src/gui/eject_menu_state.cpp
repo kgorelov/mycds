@@ -809,6 +809,10 @@ AppSettings load_app_settings(const std::filesystem::path& path) {
         else if (*size_str == "normal") settings.font_size = AppFontSize::Normal;
     }
 
+    if (const auto scale_num = root.get_number("ui_scale_percent")) {
+        settings.ui_scale_percent = normalize_ui_scale_percent(static_cast<int>(std::llround(*scale_num)));
+    }
+
     return settings;
 }
 
@@ -873,6 +877,7 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
     writer.set_string("theme", theme_str);
     writer.set_string("font", font_str);
     writer.set_string("font_size", font_size_str);
+    writer.set_int("ui_scale_percent", normalize_ui_scale_percent(settings.ui_scale_percent));
     writer.set_string("file_browser_view", browser_view_str);
     writer.set_string("library_view", library_view_str);
 

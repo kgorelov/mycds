@@ -741,6 +741,67 @@ TEST(AppSettingsTests, LayoutAndVisibilityPersistence) {
     std::filesystem::remove_all(settings_path.parent_path(), ec);
 }
 
+TEST(AppSettingsTests, UiScaleNormalizationAndFactor) {
+    EXPECT_EQ(normalize_ui_scale_percent(10), 50);
+    EXPECT_EQ(normalize_ui_scale_percent(49), 50);
+    EXPECT_EQ(normalize_ui_scale_percent(50), 50);
+    EXPECT_EQ(normalize_ui_scale_percent(84), 80);
+    EXPECT_EQ(normalize_ui_scale_percent(85), 90);
+    EXPECT_EQ(normalize_ui_scale_percent(86), 90);
+    EXPECT_EQ(normalize_ui_scale_percent(100), 100);
+    EXPECT_EQ(normalize_ui_scale_percent(114), 110);
+    EXPECT_EQ(normalize_ui_scale_percent(115), 120);
+    EXPECT_EQ(normalize_ui_scale_percent(120), 120);
+    EXPECT_EQ(normalize_ui_scale_percent(200), 120);
+
+    EXPECT_FLOAT_EQ(ui_scale_factor(50), 0.5f);
+    EXPECT_FLOAT_EQ(ui_scale_factor(80), 0.8f);
+    EXPECT_FLOAT_EQ(ui_scale_factor(100), 1.0f);
+    EXPECT_FLOAT_EQ(ui_scale_factor(120), 1.2f);
+    EXPECT_FLOAT_EQ(ui_scale_factor(10), 0.5f);
+    EXPECT_FLOAT_EQ(ui_scale_factor(200), 1.2f);
+}
+
+TEST(AppSettingsTests, UiScalePersistenceDefaultsAndNormalization) {
+    const std::filesystem::path settings_path =
+        std::filesystem::temp_directory_path() / "mycds_scale_settings_test" / "settings.json";
+    std::error_code ec;
+    std::filesystem::remove_all(settings_path.parent_path(), ec);
+
+    // 1. Default is 100%
+    AppSettings saved;
+    EXPECT_EQ(saved.ui_scale_percent, 100);
+
+    // 2. Round-trip valid scale
+    saved.ui_scale_percent = 80;
+    EXPECT_TRUE(save_app_settings(settings_path, saved));
+    EXPECT_EQ(load_app_settings(settings_path).ui_scale_percent, 80);
+
+    // 3. Out-of-range and unaligned values normalize on save and load
+    saved.ui_scale_percent = 200;
+    EXPECT_TRUE(save_app_settings(settings_path, saved));
+    EXPECT_EQ(load_app_settings(settings_path).ui_scale_percent, 120);
+
+    saved.ui_scale_percent = 10;
+    EXPECT_TRUE(save_app_settings(settings_path, saved));
+    EXPECT_EQ(load_app_settings(settings_path).ui_scale_percent, 50);
+
+    {
+        std::ofstream out(settings_path, std::ios::trunc);
+        out << "{\n  \"ui_scale_percent\": 86\n}\n";
+    }
+    EXPECT_EQ(load_app_settings(settings_path).ui_scale_percent, 90);
+
+    // 4. Missing key defaults to 100%
+    {
+        std::ofstream out(settings_path, std::ios::trunc);
+        out << "{\n  \"theme\": \"dark\"\n}\n";
+    }
+    EXPECT_EQ(load_app_settings(settings_path).ui_scale_percent, 100);
+
+    std::filesystem::remove_all(settings_path.parent_path(), ec);
+}
+
 TEST_F(CdControlsWidgetTest, RenderImageFileScreenBothViewModesHeadless) {
     GuiSessionState session;
     const UiTheme theme = MakeDarkTheme();
