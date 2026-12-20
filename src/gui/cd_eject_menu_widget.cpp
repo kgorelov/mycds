@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 
-#include "gui/cd_brushed_metal.h"
+#include "gui/cd_ui_style.h"
 #include "gui/screens/about_screen.h"
 #include "gui/screens/cd_load_screen.h"
 #include "gui/screens/disk_info_screen.h"
@@ -69,7 +69,7 @@ void RenderEjectMenu(GuiSessionState& session, const UiTheme& theme, const ImVec
     // -------------------------------------------------------------------------
     const ImVec2 sidebar_min = origin;
     const ImVec2 sidebar_max(origin.x + sidebar_width, origin.y + total_h);
-    GetBrushedMetal().RenderPanelChassis(draw_list, sidebar_min, sidebar_max, theme, 8.0f);
+    DrawActivePanelChassis(draw_list, sidebar_min, sidebar_max, theme, 8.0f);
     DrawCornerScrews(draw_list, sidebar_min, sidebar_max, theme);
 
     const char* menu_header = compact_sidebar ? "MENU" : "EJECT MENU";
@@ -167,7 +167,7 @@ void RenderEjectMenu(GuiSessionState& session, const UiTheme& theme, const ImVec
     // -------------------------------------------------------------------------
     const ImVec2 content_min(sidebar_max.x + panel_gap, origin.y);
     const ImVec2 content_max(origin.x + total_w, origin.y + total_h);
-    GetBrushedMetal().RenderPanelChassis(draw_list, content_min, content_max, theme, 8.0f);
+    DrawActivePanelChassis(draw_list, content_min, content_max, theme, 8.0f);
     DrawCornerScrews(draw_list, content_min, content_max, theme);
 
     const float content_w = std::max(100.0f, (content_max.x - content_min.x) - 40.0f);

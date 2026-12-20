@@ -4,7 +4,9 @@
 #include <cstdio>
 
 #include "gui/cd_ui_style.h"
+#include "gui/engine/engine_registry.h"
 #include "gui/screens/eject_menu_common.h"
+#include "gui/theme/theme_registry.h"
 
 namespace mycds::gui {
 
@@ -33,15 +35,58 @@ void RenderInterfaceSettingsTab(AppSettings& settings, bool& changed) {
     const float combo_w = std::min(280.0f, std::max(180.0f, avail_w));
 
     ImGui::Spacing();
-    DrawBoldSettingLabel("Theme:");
-    const char* theme_items[] = {"Dark (Brushed Charcoal)", "Light (Stainless Steel)"};
-    int theme_idx = (settings.theme == AppTheme::Light) ? 1 : 0;
-    ImGui::SetNextItemWidth(combo_w);
-    if (ImGui::Combo("##Theme", &theme_idx, theme_items, 2)) {
-        settings.theme = (theme_idx == 1) ? AppTheme::Light : AppTheme::Dark;
-        changed = true;
+    DrawBoldSettingLabel("UI Engine:");
+    const auto& engine_descs = GetEngineRegistry().descriptors();
+    int engine_idx = 0;
+    for (int i = 0; i < static_cast<int>(engine_descs.size()); ++i) {
+        if (engine_descs[static_cast<std::size_t>(i)].id == settings.ui_engine) {
+            engine_idx = i;
+            break;
+        }
     }
-    ImGui::TextDisabled("Dark brushed metal with amber indicators, or stainless steel with blue indicators.");
+    const char* engine_preview = engine_descs.empty()
+        ? "Hi-Fi Component Rack"
+        : engine_descs[static_cast<std::size_t>(engine_idx)].display_name.data();
+    ImGui::SetNextItemWidth(combo_w);
+    if (ImGui::BeginCombo("##UiEngine", engine_preview)) {
+        for (int i = 0; i < static_cast<int>(engine_descs.size()); ++i) {
+            const bool selected = (i == engine_idx);
+            if (ImGui::Selectable(engine_descs[static_cast<std::size_t>(i)].display_name.data(), selected)) {
+                settings.ui_engine = std::string(engine_descs[static_cast<std::size_t>(i)].id);
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::TextDisabled("Selects the layout engine, widgets, and hardware rendering style.");
+    ImGui::Spacing();
+
+    DrawBoldSettingLabel("Theme:");
+    const auto& available_themes = GetThemeRegistry().themes();
+    int theme_idx = 0;
+    for (int i = 0; i < static_cast<int>(available_themes.size()); ++i) {
+        if (available_themes[static_cast<std::size_t>(i)].id == settings.theme_id) {
+            theme_idx = i;
+            break;
+        }
+    }
+    const char* theme_preview = available_themes.empty()
+        ? "Dark (Brushed Charcoal)"
+        : available_themes[static_cast<std::size_t>(theme_idx)].display_name.c_str();
+    ImGui::SetNextItemWidth(combo_w);
+    if (ImGui::BeginCombo("##Theme", theme_preview)) {
+        for (int i = 0; i < static_cast<int>(available_themes.size()); ++i) {
+            const bool selected = (i == theme_idx);
+            const auto& th = available_themes[static_cast<std::size_t>(i)];
+            if (ImGui::Selectable(th.display_name.c_str(), selected)) {
+                settings.theme_id = th.id;
+                settings.theme = (th.id == "light") ? AppTheme::Light : AppTheme::Dark;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::TextDisabled("Declarative color palette and surface material preset for the active UI engine.");
     ImGui::Spacing();
 
     DrawBoldSettingLabel("Font:");

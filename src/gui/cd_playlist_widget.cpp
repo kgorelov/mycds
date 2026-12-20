@@ -35,7 +35,7 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size, int* dblcl
     ImGui::Dummy(ImVec2(widget_width, widget_height));
 
     // Outer Chassis Frame
-    GetBrushedMetal().RenderPanelChassis(draw_list, screen_pos, display_end, theme, 10.0f);
+    DrawActivePanelChassis(draw_list, screen_pos, display_end, theme, 10.0f);
 
     const ImU32 ind_lit_core = disp.primary_segment.lit_core;
     const ImU32 ind_muted = disp.muted_text;

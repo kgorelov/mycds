@@ -94,6 +94,4 @@ private:
     ImVec4 clear_color_{0.08f, 0.08f, 0.09f, 1.0f};
 };
 
-CdBrushedMetal& GetBrushedMetal();
-
 } // namespace mycds::gui

@@ -21,7 +21,7 @@ void RenderCdCoverWidget(CdDisplayModel& model, const ImVec2& size) {
     const ImVec2 panel_min = cursor_pos;
     const ImVec2 panel_max(cursor_pos.x + panel_w, cursor_pos.y + panel_h);
 
-    GetBrushedMetal().RenderPanelChassis(draw_list, panel_min, panel_max, theme, 8.0f);
+    DrawActivePanelChassis(draw_list, panel_min, panel_max, theme, 8.0f);
     DrawChassisScrew(draw_list, ImVec2(panel_min.x + 10.0f, panel_min.y + 10.0f), theme);
     DrawChassisScrew(draw_list, ImVec2(panel_max.x - 10.0f, panel_min.y + 10.0f), theme);
     DrawChassisScrew(draw_list, ImVec2(panel_min.x + 10.0f, panel_max.y - 10.0f), theme);

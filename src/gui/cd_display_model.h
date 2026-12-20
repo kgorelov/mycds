@@ -103,6 +103,8 @@ struct AppSettings {
     bool show_playlist{true};
     bool show_cd_cover{true};
     bool borderless_window{false};
+    std::string ui_engine{"hifi_rack"};
+    std::string theme_id{"dark"};
     AppTheme theme{AppTheme::Dark};
     AppFont font{AppFont::Default};
     AppFontSize font_size{AppFontSize::Normal};

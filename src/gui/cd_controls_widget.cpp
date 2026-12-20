@@ -435,7 +435,7 @@ void RenderCdControls(CdDisplayModel& model, const ImVec2& size,
     const ImVec2 panel_max(cursor_pos.x + panel_width, cursor_pos.y + panel_height);
 
     // Chassis bezel framing matching Phase 2.1 display and 2.3 volume meter
-    GetBrushedMetal().RenderPanelChassis(draw_list, panel_min, panel_max, theme, 8.0f);
+    DrawActivePanelChassis(draw_list, panel_min, panel_max, theme, 8.0f);
 
     // 4 Corner heavy-duty chassis screws matching display and volume meter widgets
     auto draw_screw = [&](ImVec2 pos) {

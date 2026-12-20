@@ -930,27 +930,16 @@ AppSettings load_app_settings(const std::filesystem::path& path) {
     };
     settings.library_view = parse_library_view(settings.library_view);
 
-    auto parse_theme = [&](AppTheme default_val) {
-        const auto pos = content.find("\"theme\"");
-        if (pos == std::string::npos) {
-            return default_val;
-        }
-        const auto colon = content.find(':', pos);
-        if (colon == std::string::npos) {
-            return default_val;
-        }
-        const auto newline_pos = content.find('\n', colon);
-        const auto line_end = (newline_pos == std::string::npos) ? content.size() : newline_pos;
-        const std::string line = content.substr(colon, line_end - colon);
-        if (line.find("\"light\"") != std::string::npos) {
-            return AppTheme::Light;
-        }
-        if (line.find("\"dark\"") != std::string::npos) {
-            return AppTheme::Dark;
-        }
-        return default_val;
-    };
-    settings.theme = parse_theme(settings.theme);
+    const std::string parsed_engine = parse_json_string_key(content, "ui_engine", settings.ui_engine);
+    if (!parsed_engine.empty()) {
+        settings.ui_engine = parsed_engine;
+    }
+
+    const std::string parsed_theme = parse_json_string_key(content, "theme", "");
+    if (!parsed_theme.empty()) {
+        settings.theme_id = parsed_theme;
+        settings.theme = (parsed_theme == "light") ? AppTheme::Light : AppTheme::Dark;
+    }
 
     auto parse_font = [&](AppFont default_val) {
         const auto pos = content.find("\"font\"");
@@ -1050,8 +1039,13 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
         (settings.file_browser_view == FileBrowserViewMode::Icons) ? "icons" : "list";
     const char* library_view_str =
         (settings.library_view == LibraryViewMode::Covers) ? "covers" : "list";
-    const char* theme_str =
-        (settings.theme == AppTheme::Light) ? "light" : "dark";
+    std::string theme_str = settings.theme_id;
+    if (theme_str.empty() || (theme_str == "dark" && settings.theme == AppTheme::Light)) {
+        theme_str = (settings.theme == AppTheme::Light) ? "light" : "dark";
+    }
+    const std::string engine_str = !settings.ui_engine.empty()
+        ? settings.ui_engine
+        : "hifi_rack";
     const char* font_str = "default";
     switch (settings.font) {
         case AppFont::Default:
@@ -1099,7 +1093,8 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
         << "  \"show_playlist\": " << (settings.show_playlist ? "true" : "false") << ",\n"
         << "  \"show_cd_cover\": " << (settings.show_cd_cover ? "true" : "false") << ",\n"
         << "  \"borderless_window\": " << (settings.borderless_window ? "true" : "false") << ",\n"
-        << "  \"theme\": \"" << theme_str << "\",\n"
+        << "  \"ui_engine\": \"" << escape_json_string(engine_str) << "\",\n"
+        << "  \"theme\": \"" << escape_json_string(theme_str) << "\",\n"
         << "  \"font\": \"" << font_str << "\",\n"
         << "  \"font_size\": \"" << font_size_str << "\",\n"
         << "  \"file_browser_view\": \"" << browser_view_str << "\",\n"

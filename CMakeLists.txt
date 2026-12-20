@@ -163,6 +163,8 @@ add_executable(mycds
     src/gui/cd_ui_style.cpp
     src/gui/cd_volume_meter_widget.cpp
     src/gui/eject_menu_state.cpp
+    src/gui/engine/engine_registry.cpp
+    src/gui/engine/hifi/hifi_rack_engine.cpp
     src/gui/screens/about_screen.cpp
     src/gui/screens/cd_load_screen.cpp
     src/gui/screens/disk_info_screen.cpp
@@ -363,6 +365,49 @@ if(GTest_FOUND)
     )
     add_test(NAME ui_theme_tests COMMAND ui_theme_tests)
 
+    add_executable(ui_engine_tests
+        tests/ui_engine_tests.cpp
+        src/gui/artwork_draw.cpp
+        src/gui/cd_brushed_metal.cpp
+        src/gui/cd_controls_widget.cpp
+        src/gui/cd_cover_widget.cpp
+        src/gui/cd_display_model.cpp
+        src/gui/cd_display_widget.cpp
+        src/gui/cd_eject_menu_widget.cpp
+        src/gui/cd_layout.cpp
+        src/gui/cd_playlist_widget.cpp
+        src/gui/cd_ui_style.cpp
+        src/gui/cd_volume_meter_widget.cpp
+        src/gui/eject_menu_state.cpp
+        src/gui/engine/engine_registry.cpp
+        src/gui/engine/hifi/hifi_rack_engine.cpp
+        src/gui/screens/about_screen.cpp
+        src/gui/screens/cd_load_screen.cpp
+        src/gui/screens/disk_info_screen.cpp
+        src/gui/screens/eject_menu_common.cpp
+        src/gui/screens/image_file_screen.cpp
+        src/gui/screens/library_screen.cpp
+        src/gui/screens/settings_screen.cpp
+        src/gui/state/gui_session_state.cpp
+        src/gui/theme/theme_registry.cpp
+    )
+    target_compile_options(ui_engine_tests PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+    )
+    target_include_directories(ui_engine_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/external/imgui"
+    )
+    target_link_libraries(ui_engine_tests PRIVATE
+        mycds_core
+        imgui
+        OpenGL::GL
+        GTest::gtest_main
+    )
+    add_test(NAME ui_engine_tests COMMAND ui_engine_tests)
+
     add_executable(cd_controls_widget_tests
         tests/cd_controls_widget_tests.cpp
         src/gui/artwork_draw.cpp
@@ -374,8 +419,11 @@ if(GTest_FOUND)
         src/gui/cd_layout.cpp
         src/gui/cd_playlist_widget.cpp
         src/gui/cd_ui_style.cpp
+        src/gui/cd_volume_meter_widget.cpp
         src/gui/cd_brushed_metal.cpp
         src/gui/eject_menu_state.cpp
+        src/gui/engine/engine_registry.cpp
+        src/gui/engine/hifi/hifi_rack_engine.cpp
         src/gui/screens/about_screen.cpp
         src/gui/screens/cd_load_screen.cpp
         src/gui/screens/disk_info_screen.cpp

@@ -6,9 +6,18 @@
 
 namespace mycds::gui {
 
+class CdBrushedMetal;
+
 void SetActiveTheme(AppTheme theme);
 [[nodiscard]] AppTheme GetActiveTheme();
+void SetActiveUiTheme(const UiTheme* theme);
 [[nodiscard]] const UiTheme& GetActiveUiTheme();
+void SetActiveBrushedMetal(const CdBrushedMetal* metal);
+[[nodiscard]] const CdBrushedMetal* GetActiveBrushedMetal();
+
+/// Draws a panel chassis frame using the currently bound brushed-metal renderer (if any).
+void DrawActivePanelChassis(ImDrawList* draw_list, const ImVec2& min_pos, const ImVec2& max_pos,
+                            const UiTheme& theme, float rounding = 8.0f);
 
 /// Draws a recessed socket frame behind a hardware button.
 void DrawHardwareButtonSocket(ImDrawList* draw_list, const ImVec2& socket_min, const ImVec2& socket_max,

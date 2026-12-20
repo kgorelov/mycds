@@ -12,8 +12,6 @@ namespace mycds::gui {
 
 namespace {
 
-CdBrushedMetal g_brushed_metal_instance;
-
 constexpr float kPi = 3.14159265358979323846f;
 
 float Smoothstep(float t) {
@@ -615,10 +613,6 @@ void CdBrushedMetal::RenderPanelChassis(ImDrawList* draw_list, const ImVec2& min
     draw_list->AddLine(ImVec2(min_pos.x + rounding, min_pos.y),
                        ImVec2(max_pos.x - rounding, min_pos.y),
                        ch.panel_top_highlight, 1.0f);
-}
-
-CdBrushedMetal& GetBrushedMetal() {
-    return g_brushed_metal_instance;
 }
 
 } // namespace mycds::gui

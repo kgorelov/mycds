@@ -10,13 +10,16 @@ namespace mycds::gui {
 namespace {
 
 AppTheme g_active_theme_kind = AppTheme::Dark;
+thread_local const UiTheme* t_active_ui_theme = nullptr;
+thread_local const CdBrushedMetal* t_active_brushed_metal = nullptr;
 
 } // namespace
 
 void SetActiveTheme(AppTheme theme) {
     g_active_theme_kind = theme;
-    const UiTheme& ui_theme = GetActiveUiTheme();
-    GetBrushedMetal().SetMaterialParams(ui_theme.chassis.metal, ui_theme.chassis.window_clear_color);
+    const char* id = (theme == AppTheme::Light) ? "light" : "dark";
+    const UiTheme& ui_theme = GetThemeRegistry().get_theme_or_default(id);
+    t_active_ui_theme = &ui_theme;
     ApplyImGuiThemeColors(ui_theme);
 }
 
@@ -24,9 +27,43 @@ AppTheme GetActiveTheme() {
     return g_active_theme_kind;
 }
 
+void SetActiveUiTheme(const UiTheme* theme) {
+    t_active_ui_theme = theme;
+}
+
 const UiTheme& GetActiveUiTheme() {
+    if (t_active_ui_theme != nullptr) {
+        return *t_active_ui_theme;
+    }
     const char* id = (g_active_theme_kind == AppTheme::Light) ? "light" : "dark";
     return GetThemeRegistry().get_theme_or_default(id);
+}
+
+void SetActiveBrushedMetal(const CdBrushedMetal* metal) {
+    t_active_brushed_metal = metal;
+}
+
+const CdBrushedMetal* GetActiveBrushedMetal() {
+    return t_active_brushed_metal;
+}
+
+void DrawActivePanelChassis(ImDrawList* draw_list, const ImVec2& min_pos, const ImVec2& max_pos,
+                            const UiTheme& theme, float rounding) {
+    if (!draw_list) {
+        return;
+    }
+    if (t_active_brushed_metal != nullptr) {
+        // RenderPanelChassis does not mutate state; cast away const to invoke the engine-owned helper.
+        const_cast<CdBrushedMetal*>(t_active_brushed_metal)->RenderPanelChassis(
+            draw_list, min_pos, max_pos, theme, rounding);
+        return;
+    }
+    const auto& ch = theme.chassis;
+    draw_list->AddRectFilled(min_pos, max_pos, ch.panel_recess_tint, rounding);
+    draw_list->AddRect(min_pos, max_pos, ch.panel_bezel, rounding, 0, 1.5f);
+    draw_list->AddLine(ImVec2(min_pos.x + rounding, min_pos.y),
+                       ImVec2(max_pos.x - rounding, min_pos.y),
+                       ch.panel_top_highlight, 1.0f);
 }
 
 void DrawHardwareButtonSocket(ImDrawList* draw_list, const ImVec2& socket_min, const ImVec2& socket_max,
@@ -54,7 +91,9 @@ void DrawButtonBrushedFace(ImDrawList* draw_list, const ImVec2& min_pos, const I
     draw_list->AddRectFilled(min_pos, max_pos, base_col, 2.5f);
 
     // Realistic brushed micro-hairlines: sample pre-baked grain texture in 1 quad
-    if (GetBrushedMetal().IsInitialized() && GetBrushedMetal().GetButtonTextureId() != 0) {
+    if (t_active_brushed_metal != nullptr &&
+        t_active_brushed_metal->IsInitialized() &&
+        t_active_brushed_metal->GetButtonTextureId() != 0) {
         const float w = max_pos.x - min_pos.x;
         const float h = max_pos.y - min_pos.y;
         constexpr float grain_size = 64.0f;
@@ -64,7 +103,7 @@ void DrawButtonBrushedFace(ImDrawList* draw_list, const ImVec2& min_pos, const I
         const float v1 = v0 + (h / grain_size);
 
         draw_list->AddImageRounded(
-            GetBrushedMetal().GetButtonTextureRef(),
+            t_active_brushed_metal->GetButtonTextureRef(),
             min_pos, max_pos,
             ImVec2(u0, v0), ImVec2(u1, v1),
             IM_COL32_WHITE, 2.5f

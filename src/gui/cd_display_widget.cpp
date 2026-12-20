@@ -411,7 +411,7 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
     ImGui::Dummy(ImVec2(widget_width, widget_height));
 
     // Outer Chassis Frame (Brushed metal / chassis appearance)
-    GetBrushedMetal().RenderPanelChassis(draw_list, screen_pos, display_end, theme, 10.0f);
+    DrawActivePanelChassis(draw_list, screen_pos, display_end, theme, 10.0f);
 
     const ImU32 ind_lit_core = disp.primary_segment.lit_core;
     const ImU32 ind_lit_glow = disp.primary_segment.lit_glow;

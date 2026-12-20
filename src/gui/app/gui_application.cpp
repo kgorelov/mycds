@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <memory>
+#include <string>
 #include <string_view>
 
 #include <SDL3/SDL.h>
@@ -10,16 +12,10 @@
 
 #include "gui/app/font_manager.h"
 #include "gui/app/input_shortcuts.h"
-#include "gui/cd_brushed_metal.h"
-#include "gui/cd_controls_widget.h"
-#include "gui/cd_cover_widget.h"
-#include "gui/cd_display_widget.h"
-#include "gui/cd_eject_menu_widget.h"
-#include "gui/cd_layout.h"
-#include "gui/cd_playlist_widget.h"
-#include "gui/cd_ui_style.h"
-#include "gui/cd_volume_meter_widget.h"
+#include "gui/engine/engine_registry.h"
+#include "gui/engine/ui_engine.h"
 #include "gui/state/gui_session_state.h"
+#include "gui/theme/theme_registry.h"
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl3.h"
@@ -29,6 +25,8 @@ namespace mycds::gui {
 namespace {
 
 constexpr int kBorderlessResizeCornerSize = 18;
+constexpr float kWindowPaddingX = 24.0f;
+constexpr float kWindowPaddingY = 20.0f;
 
 struct BorderlessHitTestState {
     bool is_wayland{false};
@@ -69,10 +67,12 @@ SDL_HitTestResult SDLCALL borderless_hit_test(SDL_Window* win,
 }
 
 void apply_window_layout_geometry(SDL_Window* window,
+                                  const IUiEngine& engine,
                                   LayoutMode layout_mode,
                                   BorderlessHitTestState& hit_test_state,
                                   bool reset_to_default_size) {
-    const WindowLayoutGeometry geom = compute_window_layout_geometry(layout_mode);
+    const WindowLayoutGeometry geom = engine.compute_window_geometry(
+        layout_mode, ImGui::GetCurrentContext() ? ImGui::GetStyle().ItemSpacing.y : 4.0f);
     hit_test_state.layout_mode = layout_mode;
 
     SDL_SetWindowMinimumSize(window, geom.min_width, geom.min_height);
@@ -83,31 +83,12 @@ void apply_window_layout_geometry(SDL_Window* window,
     }
 }
 
-void draw_borderless_resize_grip(ImDrawList* draw_list,
-                                 const ImGuiViewport* viewport,
-                                 const UiTheme& theme) {
-    const float right = viewport->WorkPos.x + viewport->WorkSize.x;
-    const float bottom = viewport->WorkPos.y + viewport->WorkSize.y;
-    for (int i = 0; i < 3; ++i) {
-        const float offset = 4.0f + static_cast<float>(i) * 4.5f;
-        draw_list->AddLine(
-            ImVec2(right - offset - 2.0f, bottom - 2.0f),
-            ImVec2(right - 2.0f, bottom - offset - 2.0f),
-            theme.chassis.resize_grip_dark, 1.0f);
-        draw_list->AddLine(
-            ImVec2(right - offset - 1.0f, bottom - 2.0f),
-            ImVec2(right - 2.0f, bottom - offset - 1.0f),
-            theme.chassis.resize_grip_light, 1.0f);
-    }
-}
-
 } // namespace
 
 GuiApplication::GuiApplication(GuiAppOptions options)
     : options_(std::move(options)) {}
 
 int GuiApplication::run() {
-    // Disable X11 compositor bypass by default (improves desktop integration on KDE KWin and X11 compositors)
     SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
@@ -125,6 +106,13 @@ int GuiApplication::run() {
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
 
     const AppSettings startup_settings = load_app_settings(default_settings_path());
+    std::unique_ptr<IUiEngine> active_engine =
+        GetEngineRegistry().create_engine_or_default(startup_settings.ui_engine);
+    if (!active_engine) {
+        std::cerr << "Failed to create UI engine '" << startup_settings.ui_engine << "'\n";
+        SDL_Quit();
+        return 1;
+    }
 
     SDL_WindowFlags window_flags = SDL_WINDOW_OPENGL |
                                    SDL_WINDOW_RESIZABLE |
@@ -132,7 +120,8 @@ int GuiApplication::run() {
     if (startup_settings.borderless_window) {
         window_flags |= SDL_WINDOW_BORDERLESS;
     }
-    const WindowLayoutGeometry startup_geom = compute_window_layout_geometry(startup_settings.layout_mode);
+    const WindowLayoutGeometry startup_geom =
+        active_engine->compute_window_geometry(startup_settings.layout_mode, 4.0f);
     SDL_Window* window = SDL_CreateWindow(
         "MyCDs", startup_geom.default_width, startup_geom.default_height, window_flags);
     if (!window) {
@@ -147,7 +136,7 @@ int GuiApplication::run() {
         .allow_drag = false,
         .layout_mode = startup_settings.layout_mode,
     };
-    apply_window_layout_geometry(window, startup_settings.layout_mode, hit_test_state, false);
+    apply_window_layout_geometry(window, *active_engine, startup_settings.layout_mode, hit_test_state, false);
     bool current_borderless = startup_settings.borderless_window;
     if (current_borderless) {
         SDL_SetWindowHitTest(window, borderless_hit_test, &hit_test_state);
@@ -193,16 +182,20 @@ int GuiApplication::run() {
         return 1;
     }
 
-    if (!GetBrushedMetal().Initialize(CdBrushedMetal::kDefaultTileSizeWidth,
-                                      CdBrushedMetal::kDefaultTileSizeHeight)) {
-        std::cerr << "Warning: Failed to initialize brushed metal texture\n";
+    if (!active_engine->initialize_gl_resources()) {
+        std::cerr << "Warning: Failed to initialize UI engine GL resources\n";
     }
 
-    AppTheme current_theme = startup_settings.theme;
+    std::string current_engine_id = std::string(active_engine->descriptor().id);
+    std::string current_theme_id = startup_settings.theme_id;
+    const UiTheme* active_theme = &GetThemeRegistry().get_theme_or_default(current_theme_id);
+    std::uint64_t current_theme_revision = active_theme->revision;
+    ApplyImGuiThemeColors(*active_theme);
+    active_engine->on_theme_changed(*active_theme);
+
     AppFont current_font = startup_settings.font;
     AppFontSize current_font_size = startup_settings.font_size;
     LayoutMode current_layout_mode = startup_settings.layout_mode;
-    SetActiveTheme(current_theme);
     font_manager.apply_font(io, current_font);
     font_manager.apply_font_size(current_font_size);
 
@@ -250,9 +243,23 @@ int GuiApplication::run() {
 
     auto sync_settings = [&]() {
         const AppSettings& s = session.model.app_settings();
-        if (s.theme != current_theme) {
-            current_theme = s.theme;
-            SetActiveTheme(current_theme);
+        if (s.ui_engine != current_engine_id) {
+            if (auto next_engine = GetEngineRegistry().create_engine(s.ui_engine)) {
+                active_engine->shutdown_gl_resources();
+                active_engine = std::move(next_engine);
+                current_engine_id = std::string(active_engine->descriptor().id);
+                active_engine->initialize_gl_resources();
+                active_engine->on_theme_changed(*active_theme);
+                apply_window_layout_geometry(window, *active_engine, s.layout_mode, hit_test_state, true);
+            }
+        }
+        const UiTheme& resolved_theme = GetThemeRegistry().get_theme_or_default(s.theme_id);
+        if (resolved_theme.id != current_theme_id || resolved_theme.revision != current_theme_revision) {
+            active_theme = &resolved_theme;
+            current_theme_id = resolved_theme.id;
+            current_theme_revision = resolved_theme.revision;
+            ApplyImGuiThemeColors(*active_theme);
+            active_engine->on_theme_changed(*active_theme);
         }
         if (s.font != current_font) {
             current_font = s.font;
@@ -264,7 +271,7 @@ int GuiApplication::run() {
         }
         if (s.layout_mode != current_layout_mode) {
             current_layout_mode = s.layout_mode;
-            apply_window_layout_geometry(window, current_layout_mode, hit_test_state, true);
+            apply_window_layout_geometry(window, *active_engine, current_layout_mode, hit_test_state, true);
         }
     };
 
@@ -293,7 +300,10 @@ int GuiApplication::run() {
         }
         if ((ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || ev.type == SDL_EVENT_WINDOW_RESIZED) &&
             ev.window.windowID == SDL_GetWindowID(window)) {
-            GetBrushedMetal().InvalidateCache();
+            int pw = 0;
+            int ph = 0;
+            SDL_GetWindowSizeInPixels(window, &pw, &ph);
+            active_engine->on_window_resized(pw, ph);
         }
 
         sync_settings();
@@ -323,12 +333,7 @@ int GuiApplication::run() {
         bool had_events = false;
 
         if (!user_recently_active && !is_active_playback) {
-            const double uptime = session.model.uptime_seconds();
-            const double phase = std::fmod(uptime, 1.0);
-            const double time_to_next_blink = (phase < 0.5) ? (0.5 - phase) : (1.0 - phase);
-            int wait_ms = static_cast<int>(std::ceil(time_to_next_blink * 1000.0)) + 10;
-            wait_ms = std::clamp(wait_ms, 10, 500);
-
+            const int wait_ms = active_engine->compute_idle_wait_timeout_ms(session);
             if (SDL_WaitEventTimeout(&event, wait_ms)) {
                 had_events = true;
                 process_event(event);
@@ -371,7 +376,10 @@ int GuiApplication::run() {
                 borderless_drag_candidate = false;
                 borderless_dragging = false;
             }
-            GetBrushedMetal().InvalidateCache();
+            int pw = 0;
+            int ph = 0;
+            SDL_GetWindowSizeInPixels(window, &pw, &ph);
+            active_engine->on_window_resized(pw, ph);
         }
 
         sync_settings();
@@ -403,54 +411,20 @@ int GuiApplication::run() {
             host_window_flags |= ImGuiWindowFlags_NoNavInputs;
         }
 
-        ImGui::PushStyleVar(
-            ImGuiStyleVar_WindowPadding,
-            ImVec2(LayoutConstants::kWindowPaddingX, LayoutConstants::kWindowPaddingY));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kWindowPaddingX, kWindowPaddingY));
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
 
         ImGui::Begin("MyCDsMainWindow", nullptr, host_window_flags);
 
-        const UiTheme& active_theme = GetActiveUiTheme();
-        GetBrushedMetal().RenderBackground(
-            ImGui::GetWindowDrawList(),
-            viewport->WorkPos,
-            viewport->WorkSize,
-            active_theme
-        );
-
-        if (session.model.is_eject_menu_open()) {
-            RenderEjectMenu(session, active_theme, ImGui::GetContentRegionAvail());
-        } else {
-            const ImVec2 origin = ImGui::GetCursorScreenPos();
-            const ImVec2 avail = ImGui::GetContentRegionAvail();
-            const LayoutPlan plan = compute_layout_plan(
-                origin.x, origin.y, avail.x, avail.y,
-                session.model.app_settings(), ImGui::GetStyle().ItemSpacing.y);
-
-            ImGui::SetCursorScreenPos(ImVec2(plan.display_rect.x, plan.display_rect.y));
-            RenderCdDisplay(session.model, ImVec2(plan.display_rect.width, plan.display_rect.height));
-
-            ImGui::SetCursorScreenPos(ImVec2(plan.meter_rect.x, plan.meter_rect.y));
-            RenderCdVolumeMeter(session.model, ImVec2(plan.meter_rect.width, plan.meter_rect.height));
-
-            ImGui::SetCursorScreenPos(ImVec2(plan.controls_rect.x, plan.controls_rect.y));
-            RenderCdControls(session.model, ImVec2(plan.controls_rect.width, plan.controls_rect.height),
-                             &session.prev_seek, &session.next_seek);
-
-            if (plan.show_cover) {
-                ImGui::SetCursorScreenPos(ImVec2(plan.cover_rect.x, plan.cover_rect.y));
-                RenderCdCoverWidget(session.model, ImVec2(plan.cover_rect.width, plan.cover_rect.height));
-            }
-            if (plan.show_playlist) {
-                ImGui::SetCursorScreenPos(ImVec2(plan.playlist_rect.x, plan.playlist_rect.y));
-                RenderCdPlaylist(session.model, ImVec2(plan.playlist_rect.width, plan.playlist_rect.height),
-                                 &session.playlist_dblclick_suppress_track);
-            }
-        }
-
-        if (current_borderless && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED)) {
-            draw_borderless_resize_grip(ImGui::GetWindowDrawList(), viewport, active_theme);
-        }
+        const UiFrameContext frame_ctx{
+            .theme = *active_theme,
+            .viewport_pos = viewport->WorkPos,
+            .viewport_size = viewport->WorkSize,
+            .borderless_window = current_borderless,
+            .window_maximized = (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) != 0,
+            .delta_time_seconds = static_cast<double>(io.DeltaTime),
+        };
+        active_engine->render(session, frame_ctx);
 
         ImGui::End();
         ImGui::PopStyleColor();
@@ -520,7 +494,7 @@ int GuiApplication::run() {
         int fb_height = 0;
         SDL_GetWindowSizeInPixels(window, &fb_width, &fb_height);
         glViewport(0, 0, fb_width, fb_height);
-        const ImVec4 clear_col = active_theme.chassis.window_clear_color;
+        const ImVec4 clear_col = active_theme->chassis.window_clear_color;
         glClearColor(clear_col.x, clear_col.y, clear_col.z, clear_col.w);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -529,7 +503,7 @@ int GuiApplication::run() {
 
     session.persist_playback_position();
     session.model.eject_disc();
-    GetBrushedMetal().Shutdown();
+    active_engine->shutdown_gl_resources();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();

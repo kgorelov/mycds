@@ -90,7 +90,7 @@ void RenderCdVolumeMeter(const CdDisplayModel& model, const ImVec2& user_size) {
     ImGui::Dummy(ImVec2(widget_width, widget_height));
 
     // Outer Chassis Frame
-    GetBrushedMetal().RenderPanelChassis(draw_list, screen_pos, display_end, theme, 8.0f);
+    DrawActivePanelChassis(draw_list, screen_pos, display_end, theme, 8.0f);
 
     // Corner screw accents
     DrawChassisScrew(draw_list, ImVec2(screen_pos.x + 10.0f, screen_pos.y + 10.0f), theme);
