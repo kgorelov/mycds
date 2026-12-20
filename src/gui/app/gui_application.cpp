@@ -15,6 +15,7 @@
 #include "gui/engine/engine_registry.h"
 #include "gui/engine/ui_engine.h"
 #include "gui/state/gui_session_state.h"
+#include "gui/theme/theme_loader.h"
 #include "gui/theme/theme_registry.h"
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
@@ -184,6 +185,14 @@ int GuiApplication::run() {
 
     if (!active_engine->initialize_gl_resources()) {
         std::cerr << "Warning: Failed to initialize UI engine GL resources\n";
+    }
+
+    {
+        std::vector<std::string> theme_warnings;
+        load_user_themes_into_registry(GetThemeRegistry(), default_themes_dir(), &theme_warnings);
+        for (const std::string& warning : theme_warnings) {
+            std::cerr << "Warning: Failed to load theme " << warning << '\n';
+        }
     }
 
     std::string current_engine_id = std::string(active_engine->descriptor().id);

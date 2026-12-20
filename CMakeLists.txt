@@ -173,6 +173,8 @@ add_executable(mycds
     src/gui/screens/library_screen.cpp
     src/gui/screens/settings_screen.cpp
     src/gui/state/gui_session_state.cpp
+    src/gui/state/json_kv.cpp
+    src/gui/theme/theme_loader.cpp
     src/gui/theme/theme_registry.cpp
     src/gui/main.cpp
 )
@@ -346,6 +348,8 @@ if(GTest_FOUND)
 
     add_executable(ui_theme_tests
         tests/ui_theme_tests.cpp
+        src/gui/state/json_kv.cpp
+        src/gui/theme/theme_loader.cpp
         src/gui/theme/theme_registry.cpp
         src/gui/cd_brushed_metal.cpp
     )
@@ -389,6 +393,7 @@ if(GTest_FOUND)
         src/gui/screens/library_screen.cpp
         src/gui/screens/settings_screen.cpp
         src/gui/state/gui_session_state.cpp
+        src/gui/state/json_kv.cpp
         src/gui/theme/theme_registry.cpp
     )
     target_compile_options(ui_engine_tests PRIVATE
@@ -432,6 +437,7 @@ if(GTest_FOUND)
         src/gui/screens/library_screen.cpp
         src/gui/screens/settings_screen.cpp
         src/gui/state/gui_session_state.cpp
+        src/gui/state/json_kv.cpp
         src/gui/theme/theme_registry.cpp
     )
     target_compile_options(cd_controls_widget_tests PRIVATE

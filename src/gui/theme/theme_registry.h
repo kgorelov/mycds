@@ -13,6 +13,12 @@ namespace mycds::gui {
 /// Builds the default Light (Stainless Steel) semantic theme preset.
 [[nodiscard]] UiTheme MakeLightTheme();
 
+/// Builds the vintage Champagne & Amber showcase theme preset.
+[[nodiscard]] UiTheme MakeChampagneAmberTheme();
+
+/// Builds the classic Phosphor Green showcase theme preset.
+[[nodiscard]] UiTheme MakePhosphorGreenTheme();
+
 /// Applies a theme's ImGui style colors to the current ImGui context (no-op if no context exists).
 void ApplyImGuiThemeColors(const UiTheme& theme);
 

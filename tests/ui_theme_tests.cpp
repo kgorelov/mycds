@@ -2,8 +2,14 @@
 
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
 
 #include "gui/cd_brushed_metal.h"
+#include "gui/state/json_kv.h"
+#include "gui/theme/theme_loader.h"
 #include "gui/theme/theme_registry.h"
 #include "gui/theme/ui_theme.h"
 #include "imgui.h"
@@ -175,4 +181,141 @@ TEST(UiThemeTests, BrushedMetalGeneratesDistinctPixelsFromMaterialParams) {
 
     EXPECT_LT(dark_mean, 60.0);
     EXPECT_GT(light_mean, 170.0);
+}
+
+TEST(UiThemeTests, ShowcaseThemesRegisteredAndDistinct) {
+    ThemeRegistry registry;
+    const UiTheme* champagne = registry.find_theme("champagne_amber");
+    const UiTheme* phosphor = registry.find_theme("phosphor_green");
+    ASSERT_NE(champagne, nullptr);
+    ASSERT_NE(phosphor, nullptr);
+    EXPECT_TRUE(champagne->imgui.use_light_preset);
+    EXPECT_FALSE(phosphor->imgui.use_light_preset);
+    EXPECT_NE(champagne->display.primary_segment.lit_core, MakeLightTheme().display.primary_segment.lit_core);
+    EXPECT_NE(phosphor->display.primary_segment.lit_core, MakeDarkTheme().display.primary_segment.lit_core);
+}
+
+TEST(UiThemeTests, HexColorParsingValidAndInvalid) {
+    const auto rgb = parse_hex_color_u32("#102030");
+    ASSERT_TRUE(rgb.has_value());
+    EXPECT_EQ(*rgb, IM_COL32(0x10, 0x20, 0x30, 0xFF));
+
+    const auto rgba = parse_hex_color_u32("#aAbBcC80");
+    ASSERT_TRUE(rgba.has_value());
+    EXPECT_EQ(*rgba, IM_COL32(0xAA, 0xBB, 0xCC, 0x80));
+
+    const auto vec = parse_hex_color_vec4("#FF0080FF");
+    ASSERT_TRUE(vec.has_value());
+    EXPECT_FLOAT_EQ(vec->x, 1.0f);
+    EXPECT_FLOAT_EQ(vec->y, 0.0f);
+    EXPECT_NEAR(vec->z, 128.0f / 255.0f, 1e-4f);
+    EXPECT_FLOAT_EQ(vec->w, 1.0f);
+
+    EXPECT_FALSE(parse_hex_color_u32("102030").has_value());
+    EXPECT_FALSE(parse_hex_color_u32("#12345").has_value());
+    EXPECT_FALSE(parse_hex_color_u32("#1234567").has_value());
+    EXPECT_FALSE(parse_hex_color_u32("#GGGGGG").has_value());
+}
+
+TEST(UiThemeTests, JsonKvRoundTripAndMalformedInput) {
+    JsonObjectWriter writer;
+    writer.set_string("name", "Hello \"World\"\nLine2");
+    writer.set_bool("enabled", true);
+    writer.set_int("count", 42);
+    writer.set_number("ratio", 3.5);
+    const std::string json = writer.to_string();
+
+    std::string err;
+    const auto parsed = parse_json(json, &err);
+    ASSERT_TRUE(parsed.has_value()) << err;
+    EXPECT_EQ(parsed->get_string("name"), "Hello \"World\"\nLine2");
+    EXPECT_EQ(parsed->get_bool("enabled"), true);
+    EXPECT_EQ(parsed->get_number("count"), 42.0);
+    EXPECT_EQ(parsed->get_number("ratio"), 3.5);
+
+    std::string bad_err;
+    EXPECT_FALSE(parse_json("{ \"unterminated\": ", &bad_err).has_value());
+    EXPECT_FALSE(bad_err.empty());
+}
+
+TEST(UiThemeTests, JsonThemePartialOverrideInheritsBaseAndIgnoresInvalidHex) {
+    constexpr const char* kThemeJson = R"({
+        "id": "warm_champagne",
+        "name": "Vintage Champagne & Amber",
+        "base": "light",
+        "chassis": {
+            "metal": {
+                "base_luminance": 205.0,
+                "tint_r": 1.03
+            }
+        },
+        "display": {
+            "glass_bg": "#100C08",
+            "header_text": "#NOTHEX",
+            "primary_segment": {
+                "lit_core": "#FFB418FF",
+                "lit_glow": "#FF82004B"
+            }
+        }
+    })";
+
+    const UiTheme light = MakeLightTheme();
+    std::string err;
+    const auto loaded = load_theme_from_json_string(kThemeJson, nullptr, &err);
+    ASSERT_TRUE(loaded.has_value()) << err;
+
+    EXPECT_EQ(loaded->id, "warm_champagne");
+    EXPECT_EQ(loaded->display_name, "Vintage Champagne & Amber");
+    EXPECT_FLOAT_EQ(loaded->chassis.metal.base_luminance, 205.0f);
+    EXPECT_FLOAT_EQ(loaded->chassis.metal.tint_r, 1.03f);
+    // Inherited fields from light base
+    EXPECT_FLOAT_EQ(loaded->chassis.metal.tint_g, light.chassis.metal.tint_g);
+    EXPECT_EQ(loaded->display.header_text, light.display.header_text); // invalid hex fell back
+    // Overridden hex colors
+    EXPECT_EQ(loaded->display.glass_bg, IM_COL32(0x10, 0x0C, 0x08, 0xFF));
+    EXPECT_EQ(loaded->display.primary_segment.lit_core, IM_COL32(0xFF, 0xB4, 0x18, 0xFF));
+    EXPECT_EQ(loaded->display.primary_segment.lit_glow, IM_COL32(0xFF, 0x82, 0x00, 0x4B));
+    EXPECT_EQ(loaded->display.primary_segment.unlit, light.display.primary_segment.unlit);
+
+    // Missing id should fail cleanly
+    EXPECT_FALSE(load_theme_from_json_string(R"({"name": "No ID"})", nullptr, &err).has_value());
+    // Malformed JSON should fail cleanly
+    EXPECT_FALSE(load_theme_from_json_string("{bad json", nullptr, &err).has_value());
+}
+
+TEST(UiThemeTests, LoadUserThemesFromDirectorySkipsMalformedFiles) {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / "mycds_theme_loader_test";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+
+    {
+        std::ofstream good(dir / "01_good.json");
+        good << R"({"id": "user_ocean", "name": "Ocean", "base": "dark", "display": {"glass_bg": "#04101AFF"}})";
+    }
+    {
+        std::ofstream bad(dir / "02_bad.json");
+        bad << "{ this is not valid json";
+    }
+    {
+        std::ofstream ignored(dir / "notes.txt");
+        ignored << "not a theme";
+    }
+
+    ThemeRegistry registry;
+    const std::size_t initial_count = registry.themes().size();
+    std::vector<std::string> warnings;
+    const std::size_t loaded_count = load_user_themes_into_registry(registry, dir, &warnings);
+
+    EXPECT_EQ(loaded_count, 1u);
+    EXPECT_EQ(registry.themes().size(), initial_count + 1u);
+    EXPECT_EQ(warnings.size(), 1u);
+
+    const UiTheme* ocean = registry.find_theme("user_ocean");
+    ASSERT_NE(ocean, nullptr);
+    EXPECT_EQ(ocean->display_name, "Ocean");
+    EXPECT_EQ(ocean->display.glass_bg, IM_COL32(0x04, 0x10, 0x1A, 0xFF));
+
+    std::filesystem::remove_all(dir, ec);
 }

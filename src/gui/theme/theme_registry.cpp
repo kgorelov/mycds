@@ -666,6 +666,204 @@ UiTheme MakeLightTheme() {
     return t;
 }
 
+UiTheme MakeChampagneAmberTheme() {
+    UiTheme t = MakeLightTheme();
+    t.id = "champagne_amber";
+    t.display_name = "Champagne & Amber";
+    t.revision = 1;
+
+    t.chassis.metal = SurfaceMaterialParams{
+        .base_luminance = 202.0f,
+        .min_luminance = 160.0f,
+        .max_luminance = 238.0f,
+        .grain_contrast = 1.10f,
+        .tint_r = 1.04f,
+        .tint_g = 1.00f,
+        .tint_b = 0.91f,
+        .fallback_fill = IM_COL32(204, 196, 178, 255),
+        .ambient_top = IM_COL32(255, 250, 236, 30),
+        .ambient_bottom = IM_COL32(36, 28, 16, 22),
+    };
+    t.chassis.window_clear_color = ImVec4(0.79f, 0.76f, 0.69f, 1.0f);
+    t.chassis.outer_chamfer = BevelColors{
+        .top = IM_COL32(252, 246, 230, 240),
+        .left = IM_COL32(242, 235, 218, 205),
+        .bottom = IM_COL32(138, 126, 102, 215),
+        .right = IM_COL32(128, 116, 94, 220),
+    };
+    t.chassis.outer_chamfer_secondary = IM_COL32(232, 224, 206, 185);
+    t.chassis.panel_recess_tint = IM_COL32(142, 130, 108, 38);
+    t.chassis.panel_bezel = IM_COL32(132, 120, 98, 255);
+    t.chassis.panel_top_highlight = IM_COL32(252, 246, 232, 220);
+    t.chassis.silkscreen_label = IM_COL32(78, 62, 38, 230);
+
+    t.controls.socket_bg = IM_COL32(124, 112, 92, 255);
+    t.controls.button_face = StatefulColor{
+        .normal = IM_COL32(214, 206, 188, 255),
+        .hovered = IM_COL32(226, 218, 200, 255),
+        .pressed = IM_COL32(186, 176, 156, 255),
+        .active = IM_COL32(214, 206, 188, 255),
+        .disabled = IM_COL32(198, 190, 174, 255),
+    };
+    t.controls.icon_accent = StatefulColor{
+        .normal = IM_COL32(132, 72, 16, 225),
+        .hovered = IM_COL32(196, 108, 14, 245),
+        .pressed = IM_COL32(168, 86, 8, 255),
+        .active = IM_COL32(168, 86, 8, 255),
+        .disabled = IM_COL32(142, 132, 114, 175),
+    };
+    t.controls.button_label = t.controls.icon_accent;
+    t.controls.bloom_outer_bright = IM_COL32(255, 165, 30, 28);
+    t.controls.bloom_outer_dim = IM_COL32(255, 165, 30, 12);
+    t.controls.bloom_mid_bright = IM_COL32(255, 170, 35, 56);
+    t.controls.bloom_mid_dim = IM_COL32(255, 170, 35, 24);
+    t.controls.bloom_inner_bright = IM_COL32(255, 185, 55, 92);
+    t.controls.bloom_inner_dim = IM_COL32(255, 185, 55, 40);
+    t.controls.knob_value_text = t.controls.icon_accent;
+
+    t.display.glass_bg = IM_COL32(16, 12, 8, 255);
+    t.display.primary_segment = GlowColor{
+        .lit_core = IM_COL32(255, 180, 24, 255),
+        .lit_glow = IM_COL32(255, 130, 0, 82),
+        .lit_highlight = IM_COL32(255, 224, 128, 230),
+        .unlit = IM_COL32(46, 22, 6, 210),
+    };
+    t.display.header_text = IM_COL32(224, 158, 56, 230);
+    t.display.muted_text = IM_COL32(190, 132, 48, 210);
+    t.display.divider_line_top = IM_COL32(58, 44, 28, 200);
+    t.display.divider_line_bottom = IM_COL32(68, 52, 34, 255);
+    t.display.progress_glow_outer = IM_COL32(255, 120, 12, 45);
+    t.display.progress_glow_inner = IM_COL32(255, 145, 18, 120);
+    t.display.progress_hover_fill = IM_COL32(192, 124, 24, 220);
+    t.display.progress_hover_outline = IM_COL32(255, 224, 128, 230);
+    t.display.playlist_hover_bg = IM_COL32(255, 180, 24, 34);
+    t.display.scrollbar_grab = ImVec4(0.66f, 0.42f, 0.12f, 0.65f);
+    t.display.scrollbar_grab_hovered = ImVec4(0.84f, 0.56f, 0.16f, 0.85f);
+    t.display.scrollbar_grab_active = ImVec4(0.95f, 0.66f, 0.20f, 1.00f);
+
+    t.content.panel_child_bg = ImVec4(0.94f, 0.92f, 0.87f, 0.95f);
+    t.content.text_primary = ImVec4(0.16f, 0.12f, 0.08f, 1.00f);
+    t.content.text_secondary = ImVec4(0.28f, 0.22f, 0.15f, 1.00f);
+    t.content.text_section_header = ImVec4(0.22f, 0.16f, 0.10f, 1.00f);
+    t.content.text_accent = ImVec4(0.62f, 0.34f, 0.04f, 1.00f);
+    t.content.input_bg = ImVec4(0.99f, 0.97f, 0.93f, 1.00f);
+    t.content.input_bg_hovered = ImVec4(0.97f, 0.94f, 0.88f, 1.00f);
+    t.content.input_bg_active = ImVec4(1.00f, 0.99f, 0.96f, 1.00f);
+    t.content.input_border = ImVec4(0.72f, 0.46f, 0.14f, 0.85f);
+    t.content.card_border = StatefulColor{
+        .normal = IM_COL32(186, 174, 152, 205),
+        .hovered = IM_COL32(186, 128, 56, 215),
+        .pressed = IM_COL32(196, 108, 14, 245),
+        .active = IM_COL32(196, 108, 14, 245),
+        .disabled = IM_COL32(196, 188, 172, 170),
+    };
+
+    t.imgui.check_mark = ImVec4(0.76f, 0.44f, 0.08f, 1.00f);
+    t.imgui.header = ImVec4(0.86f, 0.78f, 0.64f, 0.90f);
+    t.imgui.header_hovered = ImVec4(0.82f, 0.70f, 0.50f, 0.95f);
+    t.imgui.header_active = ImVec4(0.76f, 0.62f, 0.38f, 1.00f);
+
+    return t;
+}
+
+UiTheme MakePhosphorGreenTheme() {
+    UiTheme t = MakeDarkTheme();
+    t.id = "phosphor_green";
+    t.display_name = "Phosphor Green";
+    t.revision = 1;
+
+    t.chassis.metal = SurfaceMaterialParams{
+        .base_luminance = 34.0f,
+        .min_luminance = 10.0f,
+        .max_luminance = 82.0f,
+        .grain_contrast = 1.05f,
+        .tint_r = 0.92f,
+        .tint_g = 1.04f,
+        .tint_b = 0.94f,
+        .fallback_fill = IM_COL32(31, 36, 32, 255),
+        .ambient_top = IM_COL32(180, 255, 200, 12),
+        .ambient_bottom = IM_COL32(0, 0, 0, 26),
+    };
+    t.chassis.window_clear_color = ImVec4(0.05f, 0.07f, 0.05f, 1.0f);
+
+    t.controls.icon_accent = StatefulColor{
+        .normal = IM_COL32(48, 186, 102, 165),
+        .hovered = IM_COL32(72, 255, 138, 225),
+        .pressed = IM_COL32(185, 255, 210, 240),
+        .active = IM_COL32(185, 255, 210, 240),
+        .disabled = IM_COL32(66, 86, 72, 160),
+    };
+    t.controls.button_label = StatefulColor{
+        .normal = IM_COL32(118, 232, 156, 235),
+        .hovered = IM_COL32(72, 255, 138, 225),
+        .pressed = IM_COL32(185, 255, 210, 240),
+        .active = IM_COL32(185, 255, 210, 240),
+        .disabled = IM_COL32(66, 86, 72, 160),
+    };
+    t.controls.bloom_outer_bright = IM_COL32(40, 240, 110, 38);
+    t.controls.bloom_outer_dim = IM_COL32(30, 195, 85, 20);
+    t.controls.bloom_mid_bright = IM_COL32(55, 255, 125, 78);
+    t.controls.bloom_mid_dim = IM_COL32(35, 205, 95, 44);
+    t.controls.bloom_inner_bright = IM_COL32(110, 255, 160, 145);
+    t.controls.bloom_inner_dim = IM_COL32(50, 220, 110, 82);
+    t.controls.mini_led_off = IM_COL32(12, 48, 24, 200);
+    t.controls.knob_value_text = StatefulColor{
+        .normal = IM_COL32(112, 164, 128, 215),
+        .hovered = IM_COL32(72, 255, 138, 225),
+        .pressed = IM_COL32(72, 255, 138, 225),
+        .active = IM_COL32(72, 255, 138, 225),
+        .disabled = IM_COL32(66, 86, 72, 160),
+    };
+
+    t.display.glass_bg = IM_COL32(5, 12, 7, 255);
+    t.display.primary_segment = GlowColor{
+        .lit_core = IM_COL32(72, 255, 122, 255),
+        .lit_glow = IM_COL32(32, 215, 78, 86),
+        .lit_highlight = IM_COL32(192, 255, 210, 230),
+        .unlit = IM_COL32(12, 38, 18, 215),
+    };
+    t.display.header_text = IM_COL32(96, 218, 130, 225);
+    t.display.muted_text = IM_COL32(72, 168, 98, 205);
+    t.display.divider_line_top = IM_COL32(22, 52, 30, 200);
+    t.display.divider_line_bottom = IM_COL32(28, 66, 38, 255);
+    t.display.progress_glow_outer = IM_COL32(35, 210, 85, 48);
+    t.display.progress_glow_inner = IM_COL32(55, 235, 105, 125);
+    t.display.progress_hover_fill = IM_COL32(42, 168, 76, 220);
+    t.display.progress_hover_outline = IM_COL32(180, 255, 204, 230);
+    t.display.playlist_hover_bg = IM_COL32(72, 255, 122, 28);
+    t.display.scrollbar_grab = ImVec4(0.14f, 0.56f, 0.26f, 0.62f);
+    t.display.scrollbar_grab_hovered = ImVec4(0.22f, 0.78f, 0.38f, 0.82f);
+    t.display.scrollbar_grab_active = ImVec4(0.32f, 0.92f, 0.48f, 1.00f);
+
+    t.content.panel_child_bg = ImVec4(0.04f, 0.07f, 0.05f, 0.92f);
+    t.content.text_accent = ImVec4(0.28f, 0.98f, 0.52f, 1.00f);
+    t.content.input_bg = ImVec4(0.06f, 0.11f, 0.07f, 1.00f);
+    t.content.input_bg_hovered = ImVec4(0.08f, 0.15f, 0.10f, 1.00f);
+    t.content.input_bg_active = ImVec4(0.10f, 0.19f, 0.12f, 1.00f);
+    t.content.input_border = ImVec4(0.18f, 0.78f, 0.40f, 0.85f);
+    t.content.card_border = StatefulColor{
+        .normal = IM_COL32(40, 58, 46, 170),
+        .hovered = IM_COL32(72, 138, 92, 195),
+        .pressed = IM_COL32(72, 255, 138, 225),
+        .active = IM_COL32(72, 255, 138, 225),
+        .disabled = IM_COL32(32, 42, 36, 145),
+    };
+    t.content.cover_border = IM_COL32(42, 195, 98, 150);
+
+    t.imgui.check_mark = ImVec4(0.24f, 0.92f, 0.46f, 1.00f);
+    t.imgui.frame_bg = ImVec4(0.10f, 0.24f, 0.14f, 0.60f);
+    t.imgui.frame_bg_hovered = ImVec4(0.16f, 0.38f, 0.22f, 0.55f);
+    t.imgui.frame_bg_active = ImVec4(0.20f, 0.48f, 0.28f, 0.72f);
+    t.imgui.button = ImVec4(0.14f, 0.34f, 0.20f, 0.55f);
+    t.imgui.button_hovered = ImVec4(0.20f, 0.52f, 0.30f, 0.85f);
+    t.imgui.button_active = ImVec4(0.16f, 0.62f, 0.34f, 1.00f);
+    t.imgui.header = ImVec4(0.16f, 0.44f, 0.24f, 0.36f);
+    t.imgui.header_hovered = ImVec4(0.22f, 0.62f, 0.34f, 0.78f);
+    t.imgui.header_active = ImVec4(0.26f, 0.72f, 0.40f, 1.00f);
+
+    return t;
+}
+
 void ApplyImGuiThemeColors(const UiTheme& theme) {
     if (ImGui::GetCurrentContext() == nullptr) {
         return;
@@ -697,6 +895,8 @@ void ApplyImGuiThemeColors(const UiTheme& theme) {
 ThemeRegistry::ThemeRegistry() {
     register_theme(MakeDarkTheme());
     register_theme(MakeLightTheme());
+    register_theme(MakeChampagneAmberTheme());
+    register_theme(MakePhosphorGreenTheme());
 }
 
 void ThemeRegistry::register_theme(UiTheme theme) {
