@@ -77,6 +77,12 @@ struct WindowLayoutGeometry {
     LayoutMode layout_mode,
     float item_spacing_y = LayoutConstants::kDefaultItemSpacingY);
 
+/// Scales logical window geometry into SDL window coordinates while preserving
+/// unconstrained (`0` / `kUnconstrainedMaxSize`) and locked (`min == max`) axes.
+[[nodiscard]] WindowLayoutGeometry scale_window_layout_geometry(
+    const WindowLayoutGeometry& geom,
+    float scale);
+
 /// Compute widget positions, sizes, and optional widget visibility for the given content region.
 [[nodiscard]] LayoutPlan compute_layout_plan(
     float origin_x,

@@ -4,6 +4,7 @@
 #include <fstream>
 #include <memory>
 
+#include "gui/cd_layout.h"
 #include "gui/eject_menu_state.h"
 #include "gui/engine/engine_registry.h"
 #include "gui/engine/hifi/hifi_rack_engine.h"
@@ -228,4 +229,63 @@ TEST(UiEngineSettingsTests, EngineAndThemeIdPersistenceAndLegacyMigration) {
     EXPECT_EQ(migrated.theme, AppTheme::Light);
 
     std::filesystem::remove_all(path.parent_path(), ec);
+}
+
+TEST(UiScaleGeometryTests, ScalesDynamicHorizontalAndVerticalConstraints) {
+    // Base logical geometry at 100% with ItemSpacing.y = 4.0f:
+    // min_w = 728, min_h = 504
+    const WindowLayoutGeometry dyn = compute_window_layout_geometry(LayoutMode::Dynamic, 4.0f);
+    const WindowLayoutGeometry horiz = compute_window_layout_geometry(LayoutMode::Horizontal, 4.0f);
+    const WindowLayoutGeometry vert = compute_window_layout_geometry(LayoutMode::Vertical, 4.0f);
+
+    // 100% identity
+    const WindowLayoutGeometry dyn_100 = scale_window_layout_geometry(dyn, ui_scale_factor(100));
+    EXPECT_EQ(dyn_100.min_width, 728);
+    EXPECT_EQ(dyn_100.min_height, 504);
+    EXPECT_EQ(dyn_100.default_width, 1504);
+    EXPECT_EQ(dyn_100.default_height, 504);
+    EXPECT_EQ(dyn_100.max_width, 0);
+    EXPECT_EQ(dyn_100.max_height, 0);
+
+    // 50% scale
+    const WindowLayoutGeometry dyn_50 = scale_window_layout_geometry(dyn, ui_scale_factor(50));
+    EXPECT_EQ(dyn_50.min_width, 364);
+    EXPECT_EQ(dyn_50.min_height, 252);
+    EXPECT_EQ(dyn_50.default_width, 752);
+    EXPECT_EQ(dyn_50.default_height, 252);
+    EXPECT_EQ(dyn_50.max_width, 0);
+    EXPECT_EQ(dyn_50.max_height, 0);
+
+    const WindowLayoutGeometry horiz_50 = scale_window_layout_geometry(horiz, ui_scale_factor(50));
+    EXPECT_EQ(horiz_50.min_width, 364);
+    EXPECT_EQ(horiz_50.min_height, 252);
+    EXPECT_EQ(horiz_50.default_width, 752);
+    EXPECT_EQ(horiz_50.default_height, 252);
+    EXPECT_EQ(horiz_50.max_width, LayoutConstants::kUnconstrainedMaxSize);
+    EXPECT_EQ(horiz_50.max_height, horiz_50.min_height);
+
+    const WindowLayoutGeometry vert_50 = scale_window_layout_geometry(vert, ui_scale_factor(50));
+    EXPECT_EQ(vert_50.min_width, 364);
+    EXPECT_EQ(vert_50.min_height, 252);
+    EXPECT_EQ(vert_50.default_width, 364);
+    EXPECT_EQ(vert_50.default_height, 490);
+    EXPECT_EQ(vert_50.max_width, vert_50.min_width);
+    EXPECT_EQ(vert_50.max_height, LayoutConstants::kUnconstrainedMaxSize);
+
+    // 120% scale (verifies ceil for min and exact min == max lock)
+    const WindowLayoutGeometry horiz_120 = scale_window_layout_geometry(horiz, ui_scale_factor(120));
+    EXPECT_EQ(horiz_120.min_width, 874);
+    EXPECT_EQ(horiz_120.min_height, 605);
+    EXPECT_EQ(horiz_120.default_width, 1805);
+    EXPECT_EQ(horiz_120.default_height, 605);
+    EXPECT_EQ(horiz_120.max_width, LayoutConstants::kUnconstrainedMaxSize);
+    EXPECT_EQ(horiz_120.max_height, horiz_120.min_height);
+
+    const WindowLayoutGeometry vert_120 = scale_window_layout_geometry(vert, ui_scale_factor(120));
+    EXPECT_EQ(vert_120.min_width, 874);
+    EXPECT_EQ(vert_120.min_height, 605);
+    EXPECT_EQ(vert_120.default_width, 874);
+    EXPECT_EQ(vert_120.default_height, 1176);
+    EXPECT_EQ(vert_120.max_width, vert_120.min_width);
+    EXPECT_EQ(vert_120.max_height, LayoutConstants::kUnconstrainedMaxSize);
 }
