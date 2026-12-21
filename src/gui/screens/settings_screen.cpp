@@ -129,6 +129,29 @@ void RenderInterfaceSettingsTab(AppSettings& settings, bool& changed) {
     ImGui::TextDisabled("Interface typeface and global font scale (all options include UTF-8 / Cyrillic fallback).");
     ImGui::Spacing();
 
+    DrawBoldSettingLabel("Interface Scale:");
+    static constexpr const char* kUiScaleItems[] = {
+        "80%",
+        "90%",
+        "100% (Default)",
+        "110%",
+        "120%"
+    };
+    static constexpr int kUiScaleValues[] = {80, 90, 100, 110, 120};
+    constexpr int kNumUiScales = static_cast<int>(sizeof(kUiScaleValues) / sizeof(kUiScaleValues[0]));
+    const int normalized_scale = normalize_ui_scale_percent(settings.ui_scale_percent);
+    int ui_scale_idx = (normalized_scale - kMinUiScalePercent) / kUiScaleStepPercent;
+    if (ui_scale_idx < 0 || ui_scale_idx >= kNumUiScales) {
+        ui_scale_idx = 2;
+    }
+    ImGui::SetNextItemWidth(combo_w);
+    if (ImGui::Combo("##UiScale", &ui_scale_idx, kUiScaleItems, kNumUiScales)) {
+        settings.ui_scale_percent = kUiScaleValues[ui_scale_idx];
+        changed = true;
+    }
+    ImGui::TextDisabled("Scales the entire player interface and window dimensions proportionally.");
+    ImGui::Spacing();
+
     DrawBoldSettingLabel("Layout:");
     const char* layout_items[] = {"Dynamic (Auto)", "Horizontal", "Vertical"};
     int layout_idx = 0;

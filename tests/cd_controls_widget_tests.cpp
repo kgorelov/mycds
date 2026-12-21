@@ -742,9 +742,10 @@ TEST(AppSettingsTests, LayoutAndVisibilityPersistence) {
 }
 
 TEST(AppSettingsTests, UiScaleNormalizationAndFactor) {
-    EXPECT_EQ(normalize_ui_scale_percent(10), 50);
-    EXPECT_EQ(normalize_ui_scale_percent(49), 50);
-    EXPECT_EQ(normalize_ui_scale_percent(50), 50);
+    EXPECT_EQ(normalize_ui_scale_percent(10), 80);
+    EXPECT_EQ(normalize_ui_scale_percent(50), 80);
+    EXPECT_EQ(normalize_ui_scale_percent(79), 80);
+    EXPECT_EQ(normalize_ui_scale_percent(80), 80);
     EXPECT_EQ(normalize_ui_scale_percent(84), 80);
     EXPECT_EQ(normalize_ui_scale_percent(85), 90);
     EXPECT_EQ(normalize_ui_scale_percent(86), 90);
@@ -754,11 +755,11 @@ TEST(AppSettingsTests, UiScaleNormalizationAndFactor) {
     EXPECT_EQ(normalize_ui_scale_percent(120), 120);
     EXPECT_EQ(normalize_ui_scale_percent(200), 120);
 
-    EXPECT_FLOAT_EQ(ui_scale_factor(50), 0.5f);
+    EXPECT_FLOAT_EQ(ui_scale_factor(50), 0.8f);
     EXPECT_FLOAT_EQ(ui_scale_factor(80), 0.8f);
     EXPECT_FLOAT_EQ(ui_scale_factor(100), 1.0f);
     EXPECT_FLOAT_EQ(ui_scale_factor(120), 1.2f);
-    EXPECT_FLOAT_EQ(ui_scale_factor(10), 0.5f);
+    EXPECT_FLOAT_EQ(ui_scale_factor(10), 0.8f);
     EXPECT_FLOAT_EQ(ui_scale_factor(200), 1.2f);
 }
 
@@ -784,7 +785,7 @@ TEST(AppSettingsTests, UiScalePersistenceDefaultsAndNormalization) {
 
     saved.ui_scale_percent = 10;
     EXPECT_TRUE(save_app_settings(settings_path, saved));
-    EXPECT_EQ(load_app_settings(settings_path).ui_scale_percent, 50);
+    EXPECT_EQ(load_app_settings(settings_path).ui_scale_percent, 80);
 
     {
         std::ofstream out(settings_path, std::ios::trunc);

@@ -247,30 +247,30 @@ TEST(UiScaleGeometryTests, ScalesDynamicHorizontalAndVerticalConstraints) {
     EXPECT_EQ(dyn_100.max_width, 0);
     EXPECT_EQ(dyn_100.max_height, 0);
 
-    // 50% scale
-    const WindowLayoutGeometry dyn_50 = scale_window_layout_geometry(dyn, ui_scale_factor(50));
-    EXPECT_EQ(dyn_50.min_width, 364);
-    EXPECT_EQ(dyn_50.min_height, 252);
-    EXPECT_EQ(dyn_50.default_width, 752);
-    EXPECT_EQ(dyn_50.default_height, 252);
-    EXPECT_EQ(dyn_50.max_width, 0);
-    EXPECT_EQ(dyn_50.max_height, 0);
+    // 80% scale
+    const WindowLayoutGeometry dyn_80 = scale_window_layout_geometry(dyn, ui_scale_factor(80));
+    EXPECT_EQ(dyn_80.min_width, 583);
+    EXPECT_EQ(dyn_80.min_height, 404);
+    EXPECT_EQ(dyn_80.default_width, 1203);
+    EXPECT_EQ(dyn_80.default_height, 404);
+    EXPECT_EQ(dyn_80.max_width, 0);
+    EXPECT_EQ(dyn_80.max_height, 0);
 
-    const WindowLayoutGeometry horiz_50 = scale_window_layout_geometry(horiz, ui_scale_factor(50));
-    EXPECT_EQ(horiz_50.min_width, 364);
-    EXPECT_EQ(horiz_50.min_height, 252);
-    EXPECT_EQ(horiz_50.default_width, 752);
-    EXPECT_EQ(horiz_50.default_height, 252);
-    EXPECT_EQ(horiz_50.max_width, LayoutConstants::kUnconstrainedMaxSize);
-    EXPECT_EQ(horiz_50.max_height, horiz_50.min_height);
+    const WindowLayoutGeometry horiz_80 = scale_window_layout_geometry(horiz, ui_scale_factor(80));
+    EXPECT_EQ(horiz_80.min_width, 583);
+    EXPECT_EQ(horiz_80.min_height, 404);
+    EXPECT_EQ(horiz_80.default_width, 1203);
+    EXPECT_EQ(horiz_80.default_height, 404);
+    EXPECT_EQ(horiz_80.max_width, LayoutConstants::kUnconstrainedMaxSize);
+    EXPECT_EQ(horiz_80.max_height, horiz_80.min_height);
 
-    const WindowLayoutGeometry vert_50 = scale_window_layout_geometry(vert, ui_scale_factor(50));
-    EXPECT_EQ(vert_50.min_width, 364);
-    EXPECT_EQ(vert_50.min_height, 252);
-    EXPECT_EQ(vert_50.default_width, 364);
-    EXPECT_EQ(vert_50.default_height, 490);
-    EXPECT_EQ(vert_50.max_width, vert_50.min_width);
-    EXPECT_EQ(vert_50.max_height, LayoutConstants::kUnconstrainedMaxSize);
+    const WindowLayoutGeometry vert_80 = scale_window_layout_geometry(vert, ui_scale_factor(80));
+    EXPECT_EQ(vert_80.min_width, 583);
+    EXPECT_EQ(vert_80.min_height, 404);
+    EXPECT_EQ(vert_80.default_width, 583);
+    EXPECT_EQ(vert_80.default_height, 784);
+    EXPECT_EQ(vert_80.max_width, vert_80.min_width);
+    EXPECT_EQ(vert_80.max_height, LayoutConstants::kUnconstrainedMaxSize);
 
     // 120% scale (verifies ceil for min and exact min == max lock)
     const WindowLayoutGeometry horiz_120 = scale_window_layout_geometry(horiz, ui_scale_factor(120));

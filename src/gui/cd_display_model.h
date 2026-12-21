@@ -83,12 +83,12 @@ enum class AppFontSize {
     ExtraLarge
 };
 
-inline constexpr int kMinUiScalePercent = 50;
+inline constexpr int kMinUiScalePercent = 80;
 inline constexpr int kMaxUiScalePercent = 120;
 inline constexpr int kDefaultUiScalePercent = 100;
 inline constexpr int kUiScaleStepPercent = 10;
 
-/// Clamps UI scale percent to [50, 120] and snaps to the nearest multiple of 10.
+/// Clamps UI scale percent to [80, 120] and snaps to the nearest multiple of 10.
 [[nodiscard]] constexpr int normalize_ui_scale_percent(int percent) noexcept {
     if (percent <= kMinUiScalePercent) {
         return kMinUiScalePercent;
@@ -101,7 +101,7 @@ inline constexpr int kUiScaleStepPercent = 10;
     return kMinUiScalePercent + rounded_steps * kUiScaleStepPercent;
 }
 
-/// Converts a UI scale percent into a normalized floating-point factor (0.5f .. 1.2f).
+/// Converts a UI scale percent into a normalized floating-point factor (0.8f .. 1.2f).
 [[nodiscard]] constexpr float ui_scale_factor(int percent) noexcept {
     return static_cast<float>(normalize_ui_scale_percent(percent)) * 0.01f;
 }
