@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL.h>
 #include "gui/cd_brushed_metal.h"
+#include "gui/theme/theme_registry.h"
 #include "imgui_impl_opengl3.h"
 
 using namespace mycds::gui;
@@ -97,11 +98,12 @@ TEST(CdBrushedMetalTests, DeterministicOutputWithSameSeed) {
 
 TEST(CdBrushedMetalTests, NullDrawListSafety) {
     CdBrushedMetal metal;
+    const UiTheme theme = MakeDarkTheme();
     // Calling render methods with nullptr draw_list must safely no-op without crashing
-    metal.RenderBackground(nullptr, ImVec2(0, 0), ImVec2(100, 100));
-    metal.RenderBackgroundDirect(nullptr, ImVec2(0, 0), ImVec2(100, 100));
-    metal.RenderPanelChassis(nullptr, ImVec2(0, 0), ImVec2(100, 100));
-    metal.RenderChassisBolt(nullptr, ImVec2(50, 50), 7.0f);
+    metal.RenderBackground(nullptr, ImVec2(0, 0), ImVec2(100, 100), theme);
+    metal.RenderBackgroundDirect(nullptr, ImVec2(0, 0), ImVec2(100, 100), theme);
+    metal.RenderPanelChassis(nullptr, ImVec2(0, 0), ImVec2(100, 100), theme);
+    metal.RenderChassisBolt(nullptr, ImVec2(50, 50), theme, 7.0f);
 }
 
 TEST(CdBrushedMetalTests, CacheInitialStateAndInvalidation) {
@@ -118,11 +120,12 @@ TEST(CdBrushedMetalTests, CacheInitialStateAndInvalidation) {
 
 TEST(CdBrushedMetalTests, RebuildCacheWithoutGlContextSafelyReturnsFalse) {
     CdBrushedMetal metal;
-    EXPECT_FALSE(metal.RebuildCache(0, 0));
-    EXPECT_FALSE(metal.RebuildCache(-10, 100));
-    EXPECT_FALSE(metal.RebuildCache(100, -10));
+    const UiTheme theme = MakeDarkTheme();
+    EXPECT_FALSE(metal.RebuildCache(0, 0, theme));
+    EXPECT_FALSE(metal.RebuildCache(-10, 100, theme));
+    EXPECT_FALSE(metal.RebuildCache(100, -10, theme));
     // When no OpenGL context exists, RebuildCache must safely return false without crashing
-    EXPECT_FALSE(metal.RebuildCache(800, 600));
+    EXPECT_FALSE(metal.RebuildCache(800, 600, theme));
     EXPECT_FALSE(metal.IsCacheValid());
 }
 
@@ -158,13 +161,14 @@ TEST(CdBrushedMetalTests, FboCacheCreationWithGlContext) {
     ImGui_ImplOpenGL3_Init("#version 130");
 
     CdBrushedMetal metal;
+    const UiTheme theme = MakeDarkTheme();
     EXPECT_TRUE(metal.Initialize(CdBrushedMetal::kDefaultTileSizeWidth, CdBrushedMetal::kDefaultTileSizeHeight));
 
     // Force ImGui NewFrame to ensure backend device objects are ready
     ImGui_ImplOpenGL3_NewFrame();
     ImGui::NewFrame();
 
-    EXPECT_TRUE(metal.RebuildCache(640, 480));
+    EXPECT_TRUE(metal.RebuildCache(640, 480, theme));
     EXPECT_TRUE(metal.IsCacheValid());
     EXPECT_NE(metal.GetCachedTextureId(), 0u);
     EXPECT_NE(metal.GetFboId(), 0u);
@@ -176,10 +180,27 @@ TEST(CdBrushedMetalTests, FboCacheCreationWithGlContext) {
     EXPECT_FALSE(metal.IsCacheValid());
 
     // Rebuild at new dimensions
-    EXPECT_TRUE(metal.RebuildCache(800, 600));
+    EXPECT_TRUE(metal.RebuildCache(800, 600, theme));
     EXPECT_TRUE(metal.IsCacheValid());
     EXPECT_EQ(metal.GetCachedWidth(), 800);
     EXPECT_EQ(metal.GetCachedHeight(), 600);
+    EXPECT_EQ(metal.GetCachedLogicalWidth(), 800);
+    EXPECT_EQ(metal.GetCachedLogicalHeight(), 600);
+
+    // Rebuild with density scale (0.5x and 1.2x)
+    EXPECT_TRUE(metal.RebuildCache(800, 600, ImVec2(0.5f, 0.5f), theme));
+    EXPECT_TRUE(metal.IsCacheValid());
+    EXPECT_EQ(metal.GetCachedWidth(), 400);
+    EXPECT_EQ(metal.GetCachedHeight(), 300);
+    EXPECT_EQ(metal.GetCachedLogicalWidth(), 800);
+    EXPECT_EQ(metal.GetCachedLogicalHeight(), 600);
+
+    EXPECT_TRUE(metal.RebuildCache(800, 600, ImVec2(1.2f, 1.2f), theme));
+    EXPECT_TRUE(metal.IsCacheValid());
+    EXPECT_EQ(metal.GetCachedWidth(), 960);
+    EXPECT_EQ(metal.GetCachedHeight(), 720);
+    EXPECT_EQ(metal.GetCachedLogicalWidth(), 800);
+    EXPECT_EQ(metal.GetCachedLogicalHeight(), 600);
 
     metal.Shutdown();
     EXPECT_EQ(metal.GetCachedTextureId(), 0u);

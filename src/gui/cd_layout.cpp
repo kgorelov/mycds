@@ -23,6 +23,68 @@ int compute_min_window_height(float item_spacing_y) {
         compute_deck_height(item_spacing_y) + 2.0f * LayoutConstants::kWindowPaddingY));
 }
 
+WindowLayoutGeometry compute_window_layout_geometry(LayoutMode layout_mode, float item_spacing_y) {
+    const int min_w = compute_min_window_width();
+    const int min_h = compute_min_window_height(item_spacing_y);
+    switch (layout_mode) {
+        case LayoutMode::Horizontal:
+            return WindowLayoutGeometry{
+                .default_width = LayoutConstants::kDefaultHorizontalWidth,
+                .default_height = min_h,
+                .min_width = min_w,
+                .min_height = min_h,
+                .max_width = LayoutConstants::kUnconstrainedMaxSize,
+                .max_height = min_h,
+            };
+        case LayoutMode::Vertical:
+            return WindowLayoutGeometry{
+                .default_width = min_w,
+                .default_height = LayoutConstants::kDefaultVerticalHeight,
+                .min_width = min_w,
+                .min_height = min_h,
+                .max_width = min_w,
+                .max_height = LayoutConstants::kUnconstrainedMaxSize,
+            };
+        case LayoutMode::Dynamic:
+        default:
+            return WindowLayoutGeometry{
+                .default_width = LayoutConstants::kDefaultHorizontalWidth,
+                .default_height = min_h,
+                .min_width = min_w,
+                .min_height = min_h,
+                .max_width = 0,
+                .max_height = 0,
+            };
+    }
+}
+
+WindowLayoutGeometry scale_window_layout_geometry(const WindowLayoutGeometry& geom, float scale) {
+    const float safe_scale = (scale > 0.0f) ? scale : 1.0f;
+    WindowLayoutGeometry scaled;
+    scaled.min_width = std::max(1, static_cast<int>(std::ceil(static_cast<float>(geom.min_width) * safe_scale)));
+    scaled.min_height = std::max(1, static_cast<int>(std::ceil(static_cast<float>(geom.min_height) * safe_scale)));
+    scaled.default_width = std::max(
+        scaled.min_width,
+        static_cast<int>(std::lround(static_cast<float>(geom.default_width) * safe_scale)));
+    scaled.default_height = std::max(
+        scaled.min_height,
+        static_cast<int>(std::lround(static_cast<float>(geom.default_height) * safe_scale)));
+
+    auto scale_max = [safe_scale](int max_val, int min_val, int scaled_min) {
+        if (max_val == 0 || max_val == LayoutConstants::kUnconstrainedMaxSize) {
+            return max_val;
+        }
+        if (max_val == min_val) {
+            return scaled_min;
+        }
+        return std::max(scaled_min, static_cast<int>(std::lround(static_cast<float>(max_val) * safe_scale)));
+    };
+
+    scaled.max_width = scale_max(geom.max_width, geom.min_width, scaled.min_width);
+    scaled.max_height = scale_max(geom.max_height, geom.min_height, scaled.min_height);
+    return scaled;
+}
+
 LayoutPlan compute_layout_plan(
     float origin_x,
     float origin_y,

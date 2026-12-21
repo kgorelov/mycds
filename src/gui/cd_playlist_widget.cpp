@@ -8,26 +8,21 @@
 
 #include "cd_brushed_metal.h"
 #include "cd_layout.h"
+#include "cd_ui_style.h"
 
 namespace mycds::gui {
 
 namespace {
 
-constexpr ImU32 kAmberLitCore = IM_COL32(255, 175, 20, 255);
-constexpr ImU32 kAmberLitGlow = IM_COL32(255, 130, 0, 75);
-constexpr ImU32 kAmberMuted   = IM_COL32(180, 120, 45, 200);
-
-constexpr ImU32 kGreenLitCore = IM_COL32(65, 255, 115, 255);
-constexpr ImU32 kGreenLitGlow = IM_COL32(35, 210, 75, 75);
-
-constexpr ImU32 kGlassBg      = IM_COL32(10, 8, 7, 255);
-constexpr ImU32 kBezelDark    = IM_COL32(18, 18, 20, 255);
-constexpr ImU32 kBezelLight   = IM_COL32(50, 50, 54, 255);
-constexpr ImU32 kChassisFrame = IM_COL32(28, 28, 32, 255);
-
 } // namespace
 
-void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
+void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size, int* dblclick_suppress_track) {
+    int local_suppress = -1;
+    int& suppress_track = dblclick_suppress_track ? *dblclick_suppress_track : local_suppress;
+
+    const UiTheme& theme = GetActiveUiTheme();
+    const auto& disp = theme.display;
+    const auto& content = theme.content;
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
 
     const float widget_width = (user_size.x > 0.0f) ? std::max(LayoutConstants::kMinPlaylistWidth, user_size.x) : 680.0f;
@@ -40,13 +35,14 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
     ImGui::Dummy(ImVec2(widget_width, widget_height));
 
     // Outer Chassis Frame
-    GetBrushedMetal().RenderPanelChassis(draw_list, screen_pos, display_end, 10.0f);
+    DrawActivePanelChassis(draw_list, screen_pos, display_end, theme, 10.0f);
+
+    const ImU32 ind_lit_core = disp.primary_segment.lit_core;
+    const ImU32 ind_muted = disp.muted_text;
 
     // Corner screw accents
     auto draw_screw = [&](ImVec2 pos) {
-        draw_list->AddCircleFilled(pos, 3.5f, IM_COL32(40, 40, 44, 255));
-        draw_list->AddCircle(pos, 3.5f, IM_COL32(70, 70, 76, 255), 12, 1.0f);
-        draw_list->AddLine(ImVec2(pos.x - 2.0f, pos.y), ImVec2(pos.x + 2.0f, pos.y), IM_COL32(20, 20, 22, 255), 1.0f);
+        DrawChassisScrew(draw_list, pos, theme);
     };
     draw_screw(ImVec2(screen_pos.x + 12.0f, screen_pos.y + 12.0f));
     draw_screw(ImVec2(display_end.x - 12.0f, screen_pos.y + 12.0f));
@@ -59,20 +55,20 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
     const float glass_w = glass_max.x - glass_min.x;
     const float glass_h = glass_max.y - glass_min.y;
 
-    draw_list->AddRectFilled(glass_min, glass_max, kGlassBg, 6.0f);
-    draw_list->AddRect(glass_min, glass_max, kBezelDark, 6.0f, 0, 2.5f);
+    draw_list->AddRectFilled(glass_min, glass_max, disp.glass_bg, 6.0f);
+    draw_list->AddRect(glass_min, glass_max, disp.glass_bezel, 6.0f, 0, 2.5f);
     draw_list->AddLine(ImVec2(glass_min.x + 1.0f, glass_max.y),
                        ImVec2(glass_max.x - 1.0f, glass_max.y),
-                       IM_COL32(60, 60, 65, 180), 1.0f);
+                       disp.glass_bottom_highlight, 1.0f);
 
     // Glass glare reflection
     draw_list->AddRectFilledMultiColor(
         glass_min,
         ImVec2(glass_max.x, glass_min.y + glass_h * 0.35f),
-        IM_COL32(255, 255, 255, 14),
-        IM_COL32(255, 255, 255, 8),
-        IM_COL32(255, 255, 255, 0),
-        IM_COL32(255, 255, 255, 0)
+        disp.glass_glare_top_left,
+        disp.glass_glare_top_right,
+        0,
+        0
     );
 
     // Header Row
@@ -92,7 +88,7 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
     const float info_w = ImGui::CalcTextSize(disc_info_buf).x;
     const float summary_x = glass_max.x - info_w - 16.0f;
     draw_list->AddText(ImVec2(summary_x, header_y),
-                       kAmberMuted, disc_info_buf);
+                       ind_muted, disc_info_buf);
 
     if (model.has_cddb_data()) {
         const std::string& artist = model.artist_name();
@@ -103,7 +99,7 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
         if (artist_max_x > artist_x) {
             draw_list->PushClipRect(ImVec2(artist_x, header_y),
                                     ImVec2(artist_max_x, header_y + text_line_h), true);
-            draw_list->AddText(ImVec2(artist_x, header_y), kAmberLitCore, artist.c_str());
+            draw_list->AddText(ImVec2(artist_x, header_y), ind_lit_core, artist.c_str());
             draw_list->PopClipRect();
         }
 
@@ -114,7 +110,7 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
         if (max_album_w > 24.0f) {
             draw_list->PushClipRect(ImVec2(album_x, header_y),
                                     ImVec2(summary_x - 12.0f, header_y + text_line_h), true);
-            draw_list->AddText(ImVec2(album_x, header_y), kAmberLitCore, album.c_str());
+            draw_list->AddText(ImVec2(album_x, header_y), ind_lit_core, album.c_str());
             draw_list->PopClipRect();
         }
     } else {
@@ -124,7 +120,7 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
             draw_list->PushClipRect(ImVec2(cd_label_x, header_y),
                                     ImVec2(cd_label_max_x, header_y + text_line_h), true);
             draw_list->AddText(ImVec2(cd_label_x, header_y),
-                               IM_COL32(160, 110, 50, 180), "COMPACT DISC DIGITAL AUDIO");
+                               ind_muted, "COMPACT DISC DIGITAL AUDIO");
             draw_list->PopClipRect();
         }
 
@@ -132,7 +128,7 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
         const float playlist_title_w = ImGui::CalcTextSize("TRACK PLAYLIST").x;
         if (summary_x - playlist_title_x >= playlist_title_w + 12.0f) {
             draw_list->AddText(ImVec2(playlist_title_x, header_y),
-                               kAmberLitCore, "TRACK PLAYLIST");
+                               ind_lit_core, "TRACK PLAYLIST");
         }
     }
 
@@ -140,19 +136,19 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
     const float col_header_y = header_y + text_line_h + 8.0f;
     draw_list->AddLine(ImVec2(glass_min.x + 12.0f, col_header_y - 2.0f),
                        ImVec2(glass_max.x - 12.0f, col_header_y - 2.0f),
-                       IM_COL32(50, 40, 30, 200), 1.0f);
+                       disp.divider_line_top, 1.0f);
 
     const float col_track_x = glass_min.x + 20.0f;
     const float col_title_x = glass_min.x + 85.0f;
     const float col_time_x  = glass_max.x - 85.0f;
 
-    draw_list->AddText(ImVec2(col_track_x, col_header_y), kAmberMuted, "TRK");
-    draw_list->AddText(ImVec2(col_title_x, col_header_y), kAmberMuted, "TITLE");
-    draw_list->AddText(ImVec2(col_time_x, col_header_y),  kAmberMuted, "TIME");
+    draw_list->AddText(ImVec2(col_track_x, col_header_y), ind_muted, "TRK");
+    draw_list->AddText(ImVec2(col_title_x, col_header_y), ind_muted, "TITLE");
+    draw_list->AddText(ImVec2(col_time_x, col_header_y),  ind_muted, "TIME");
 
     draw_list->AddLine(ImVec2(glass_min.x + 12.0f, col_header_y + text_line_h + 3.0f),
                        ImVec2(glass_max.x - 12.0f, col_header_y + text_line_h + 3.0f),
-                       IM_COL32(60, 48, 34, 255), 1.0f);
+                       disp.divider_line_bottom, 1.0f);
 
     // Child Window for Scrollable Sparse Track List
     const float list_start_y = col_header_y + text_line_h + 8.0f;
@@ -162,10 +158,10 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
     ImGui::SetCursorScreenPos(ImVec2(glass_min.x + 12.0f, list_start_y));
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0.04f, 0.04f, 0.05f, 0.6f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImVec4(0.6f, 0.35f, 0.08f, 0.6f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(0.9f, 0.55f, 0.12f, 0.8f));
-    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ImVec4(1.0f, 0.65f, 0.15f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, disp.scrollbar_bg);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, disp.scrollbar_grab);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, disp.scrollbar_grab_hovered);
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, disp.scrollbar_grab_active);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 3.0f));
 
     // Increase font size specifically for the tracklist items
@@ -175,7 +171,7 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
                       ImGuiWindowFlags_NoMove);
 
     if (!model.playback_error().empty()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.38f, 0.35f, 1.0f), "Playback Error: %s",
+        ImGui::TextColored(content.text_error, "Playback Error: %s",
                            model.playback_error().c_str());
         ImGui::Spacing();
     }
@@ -183,15 +179,17 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
     if (model.tracks().empty()) {
         ImGui::Spacing();
         if (model.is_loading_disc()) {
-            ImGui::TextColored(ImVec4(0.0f, 0.90f, 1.0f, 0.95f),
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(disp.primary_segment.lit_core),
                                "LOADING DISC...");
             if (!model.loading_source_path().empty()) {
-                ImGui::TextDisabled("Reading %s", model.loading_source_path().c_str());
+                ImGui::TextColored(content.text_disabled,
+                                   "Reading %s", model.loading_source_path().c_str());
             }
         } else {
-            ImGui::TextColored(ImVec4(1.0f, 0.69f, 0.08f, 0.85f),
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(disp.primary_segment.lit_core),
                                "NO DISC LOADED");
-            ImGui::TextDisabled("Press [E] or click Eject to open a physical CD or .cue/.toc image.");
+            ImGui::TextColored(content.text_disabled,
+                               "Press [E] or click Eject to open a physical CD or .cue/.toc image.");
         }
     }
 
@@ -200,7 +198,6 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
     const float track_text_h = ImGui::GetTextLineHeight();
     const float item_h = std::max(27.0f, track_text_h + 8.0f);
     const float avail_w = ImGui::GetContentRegionAvail().x;
-    static int dblclick_suppress_track = -1;
 
     for (size_t track_idx = 0; track_idx < model.tracks().size(); ++track_idx) {
         const auto& track = model.tracks()[track_idx];
@@ -216,11 +213,11 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
         const bool hovered = ImGui::IsItemHovered();
         const bool double_clicked = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
         if (double_clicked) {
-            dblclick_suppress_track = track.number;
+            suppress_track = track.number;
             model.play_track(track.number);
         } else if (clicked) {
-            if (dblclick_suppress_track == track.number) {
-                dblclick_suppress_track = -1;
+            if (suppress_track == track.number) {
+                suppress_track = -1;
             } else {
                 model.jump_to_track(track.number);
             }
@@ -228,13 +225,13 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
 
         // Row background rendering
         if (is_active) {
-            child_draw_list->AddRectFilled(row_pos, row_end, IM_COL32(30, 160, 65, 45), 4.0f);
-            child_draw_list->AddRect(row_pos, row_end, IM_COL32(50, 220, 95, 120), 4.0f, 0, 1.2f);
+            child_draw_list->AddRectFilled(row_pos, row_end, disp.playlist_active_bg, 4.0f);
+            child_draw_list->AddRect(row_pos, row_end, disp.playlist_active_border, 4.0f, 0, 1.2f);
         } else if (hovered) {
-            child_draw_list->AddRectFilled(row_pos, row_end, IM_COL32(255, 175, 20, 30), 4.0f);
+            child_draw_list->AddRectFilled(row_pos, row_end, disp.playlist_hover_bg, 4.0f);
         }
 
-        const ImU32 text_col = is_active ? kGreenLitCore : kAmberLitCore;
+        const ImU32 text_col = is_active ? disp.status_ok.lit_core : ind_lit_core;
         const float text_y = row_pos.y + (item_h - track_text_h) * 0.5f;
 
         // Active Track Arrow indicator
@@ -243,8 +240,8 @@ void RenderCdPlaylist(CdDisplayModel& model, const ImVec2& user_size) {
             const ImVec2 t1(row_pos.x + 4.0f, arrow_y - 5.0f);
             const ImVec2 t2(row_pos.x + 11.0f, arrow_y);
             const ImVec2 t3(row_pos.x + 4.0f, arrow_y + 5.0f);
-            child_draw_list->AddTriangleFilled(t1, t2, t3, kGreenLitCore);
-            child_draw_list->AddTriangleFilled(t1, t2, t3, kGreenLitGlow);
+            child_draw_list->AddTriangleFilled(t1, t2, t3, disp.status_ok.lit_core);
+            child_draw_list->AddTriangleFilled(t1, t2, t3, disp.status_ok.lit_glow);
         }
 
         // Track number (e.g. "01")

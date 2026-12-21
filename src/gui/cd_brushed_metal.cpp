@@ -12,8 +12,6 @@ namespace mycds::gui {
 
 namespace {
 
-CdBrushedMetal g_brushed_metal_instance;
-
 constexpr float kPi = 3.14159265358979323846f;
 
 float Smoothstep(float t) {
@@ -56,17 +54,31 @@ CdBrushedMetal::~CdBrushedMetal() {
 }
 
 std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height, uint32_t seed) {
+    SurfaceMaterialParams params;
+    params.base_luminance = 40.0f;
+    params.min_luminance = 10.0f;
+    params.max_luminance = 95.0f;
+    params.grain_contrast = 1.0f;
+    params.tint_r = 0.96f;
+    params.tint_g = 0.98f;
+    params.tint_b = 1.04f;
+    return GeneratePixels(width, height, params, seed);
+}
+
+std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height,
+                                                      const SurfaceMaterialParams& params,
+                                                      uint32_t seed) {
     if (width <= 0 || height <= 0) {
         return {};
     }
 
     static std::vector<RgbaPixel> s_cached_default_pixels;
+    static SurfaceMaterialParams s_cached_default_params{};
     static bool s_has_default_cached = false;
 
-    if (width == kDefaultTileSizeWidth && height == kDefaultTileSizeHeight && seed == 0x4D594344) {
-        if (s_has_default_cached) {
-            return s_cached_default_pixels;
-        }
+    if (width == kDefaultTileSizeWidth && height == kDefaultTileSizeHeight &&
+        seed == 0x4D594344 && s_has_default_cached && s_cached_default_params == params) {
+        return s_cached_default_pixels;
     }
 
     std::vector<RgbaPixel> pixels(width * height);
@@ -124,8 +136,10 @@ std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height, uin
     }
 
     // 4. Evaluate half-quadrant and mirror symmetrically to all 4 quadrants
-    // Brighter base luminance (~40.0) with uniform macro distribution (no tile-repeating wave)
-    constexpr float kBaseLum = 40.0f;
+    const float base_lum = params.base_luminance;
+    const float min_lum = params.min_luminance;
+    const float max_lum = params.max_luminance;
+    const float grain_scale = params.grain_contrast;
     for (int y = 0; y < half_y; ++y) {
         const float r_b = row_base[y];
         const float* row_g1 = &g1[y * kK1];
@@ -145,13 +159,13 @@ std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height, uin
 
             const float s = sample_grid(row_g1, kK1) + sample_grid(row_g2, kK2) + sample_grid(row_g3, kK3);
             const float m = micro_half[y * half_x + x];
-            float lum = kBaseLum + r_b + s + m;
-            lum = std::clamp(lum, 10.0f, 95.0f);
+            float lum = base_lum + (r_b + s + m) * grain_scale;
+            lum = std::clamp(lum, min_lum, max_lum);
 
             RgbaPixel px;
-            px.r = static_cast<uint8_t>(std::clamp(lum * 0.96f, 0.0f, 255.0f));
-            px.g = static_cast<uint8_t>(std::clamp(lum * 0.98f, 0.0f, 255.0f));
-            px.b = static_cast<uint8_t>(std::clamp(lum * 1.04f, 0.0f, 255.0f));
+            px.r = static_cast<uint8_t>(std::clamp(lum * params.tint_r, 0.0f, 255.0f));
+            px.g = static_cast<uint8_t>(std::clamp(lum * params.tint_g, 0.0f, 255.0f));
+            px.b = static_cast<uint8_t>(std::clamp(lum * params.tint_b, 0.0f, 255.0f));
             px.a = 255;
 
             pixels[y * width + x] = px;
@@ -163,6 +177,7 @@ std::vector<RgbaPixel> CdBrushedMetal::GeneratePixels(int width, int height, uin
 
     if (width == kDefaultTileSizeWidth && height == kDefaultTileSizeHeight && seed == 0x4D594344) {
         s_cached_default_pixels = pixels;
+        s_cached_default_params = params;
         s_has_default_cached = true;
     }
 
@@ -218,7 +233,7 @@ bool CdBrushedMetal::Initialize(int width, int height) {
     width_ = width;
     height_ = height;
 
-    const std::vector<RgbaPixel> pixels = GeneratePixels(width_, height_);
+    const std::vector<RgbaPixel> pixels = GeneratePixels(width_, height_, material_params_, 0x4D594344);
     if (pixels.empty()) {
         return false;
     }
@@ -275,6 +290,8 @@ void CdBrushedMetal::DestroyFbo() {
     }
     cached_width_ = 0;
     cached_height_ = 0;
+    cached_logical_width_ = 0;
+    cached_logical_height_ = 0;
     cache_dirty_ = true;
 }
 
@@ -297,6 +314,29 @@ void CdBrushedMetal::InvalidateCache() {
     cache_dirty_ = true;
 }
 
+void CdBrushedMetal::SetMaterialParams(const SurfaceMaterialParams& params, const ImVec4& clear_color) {
+    const bool same_params = (material_params_ == params);
+    const bool same_clear =
+        (clear_color_.x == clear_color.x &&
+         clear_color_.y == clear_color.y &&
+         clear_color_.z == clear_color.z &&
+         clear_color_.w == clear_color.w);
+    if (same_params && same_clear) {
+        return;
+    }
+    material_params_ = params;
+    clear_color_ = clear_color;
+    cache_dirty_ = true;
+    if (!same_params && initialized_ && texture_id_ != 0) {
+        const std::vector<RgbaPixel> pixels = GeneratePixels(width_, height_, material_params_, 0x4D594344);
+        if (!pixels.empty()) {
+            glBindTexture(GL_TEXTURE_2D, texture_id_);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width_, height_, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+    }
+}
+
 ImTextureRef CdBrushedMetal::GetButtonTextureRef() const {
     return ImTextureRef(reinterpret_cast<void*>(static_cast<intptr_t>(button_texture_id_)));
 }
@@ -305,8 +345,13 @@ ImTextureRef CdBrushedMetal::GetCachedTextureRef() const {
     return ImTextureRef(reinterpret_cast<void*>(static_cast<intptr_t>(cached_texture_id_)));
 }
 
-bool CdBrushedMetal::RebuildCache(int width, int height) {
-    if (width <= 0 || height <= 0) {
+bool CdBrushedMetal::RebuildCache(int width, int height, const UiTheme& theme) {
+    return RebuildCache(width, height, ImVec2(1.0f, 1.0f), theme);
+}
+
+bool CdBrushedMetal::RebuildCache(int logical_width, int logical_height,
+                                  const ImVec2& fb_scale, const UiTheme& theme) {
+    if (logical_width <= 0 || logical_height <= 0) {
         return false;
     }
 
@@ -318,7 +363,12 @@ bool CdBrushedMetal::RebuildCache(int width, int height) {
         return false;
     }
 
-    if (cached_width_ != width || cached_height_ != height || cached_texture_id_ == 0 || fbo_id_ == 0) {
+    const float scale_x = (fb_scale.x > 0.0f) ? fb_scale.x : 1.0f;
+    const float scale_y = (fb_scale.y > 0.0f) ? fb_scale.y : 1.0f;
+    const int fb_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(logical_width) * scale_x)));
+    const int fb_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(logical_height) * scale_y)));
+
+    if (cached_width_ != fb_w || cached_height_ != fb_h || cached_texture_id_ == 0 || fbo_id_ == 0) {
         DestroyFbo();
 
         glGenTextures(1, &cached_texture_id_);
@@ -331,7 +381,7 @@ bool CdBrushedMetal::RebuildCache(int width, int height) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, fb_w, fb_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glBindTexture(GL_TEXTURE_2D, 0);
 
         glGenFramebuffers_fn(1, &fbo_id_);
@@ -354,20 +404,26 @@ bool CdBrushedMetal::RebuildCache(int width, int height) {
             return false;
         }
 
-        cached_width_ = width;
-        cached_height_ = height;
+        cached_width_ = fb_w;
+        cached_height_ = fb_h;
     }
 
-    // Build the draw list for the background faceplate
+    cached_logical_width_ = logical_width;
+    cached_logical_height_ = logical_height;
+
+    const float lw = static_cast<float>(logical_width);
+    const float lh = static_cast<float>(logical_height);
+
+    // Build the draw list for the background faceplate in logical coordinates
     ImDrawList draw_list(ImGui::GetDrawListSharedData());
     draw_list._ResetForNewFrame();
-    draw_list.PushClipRect(ImVec2(0.0f, 0.0f), ImVec2(static_cast<float>(width), static_cast<float>(height)), false);
+    draw_list.PushClipRect(ImVec2(0.0f, 0.0f), ImVec2(lw, lh), false);
     ImGuiIO& io = ImGui::GetIO();
     if (io.Fonts && io.Fonts->IsBuilt()) {
         draw_list.PushTexture(io.Fonts->TexRef);
     }
 
-    RenderBackgroundDirect(&draw_list, ImVec2(0.0f, 0.0f), ImVec2(static_cast<float>(width), static_cast<float>(height)));
+    RenderBackgroundDirect(&draw_list, ImVec2(0.0f, 0.0f), ImVec2(lw, lh), theme);
 
     if (io.Fonts && io.Fonts->IsBuilt()) {
         draw_list.PopTexture();
@@ -378,8 +434,8 @@ bool CdBrushedMetal::RebuildCache(int width, int height) {
     draw_data.Valid = true;
     draw_data.AddDrawList(&draw_list);
     draw_data.DisplayPos = ImVec2(0.0f, 0.0f);
-    draw_data.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
-    draw_data.FramebufferScale = ImVec2(1.0f, 1.0f);
+    draw_data.DisplaySize = ImVec2(lw, lh);
+    draw_data.FramebufferScale = ImVec2(scale_x, scale_y);
 
     // Save previous framebuffer and viewport state
     GLint prev_fbo = 0;
@@ -387,9 +443,10 @@ bool CdBrushedMetal::RebuildCache(int width, int height) {
     GLint prev_viewport[4];
     glGetIntegerv(GL_VIEWPORT, prev_viewport);
 
+    const ImVec4 clear_col = theme.chassis.window_clear_color;
     glBindFramebuffer_fn(GL_FRAMEBUFFER, fbo_id_);
-    glViewport(0, 0, width, height);
-    glClearColor(0.08f, 0.08f, 0.09f, 1.0f);
+    glViewport(0, 0, fb_w, fb_h);
+    glClearColor(clear_col.x, clear_col.y, clear_col.z, clear_col.w);
     glClear(GL_COLOR_BUFFER_BIT);
 
     ImGui_ImplOpenGL3_RenderDrawData(&draw_data);
@@ -405,26 +462,29 @@ ImTextureRef CdBrushedMetal::GetTextureRef() const {
     return ImTextureRef(reinterpret_cast<void*>(static_cast<intptr_t>(texture_id_)));
 }
 
-void CdBrushedMetal::RenderChassisBolt(ImDrawList* draw_list, const ImVec2& center, float radius) {
+void CdBrushedMetal::RenderChassisBolt(ImDrawList* draw_list, const ImVec2& center,
+                                       const UiTheme& theme, float radius) {
     if (!draw_list) {
         return;
     }
 
+    const auto& ch = theme.chassis;
+
     // Outer recessed counterbore well
-    draw_list->AddCircleFilled(center, radius + 2.0f, IM_COL32(14, 14, 17, 240));
-    draw_list->AddCircle(center, radius + 2.0f, IM_COL32(38, 40, 46, 180), 24, 1.0f);
+    draw_list->AddCircleFilled(center, radius + 2.0f, ch.bolt_well_fill);
+    draw_list->AddCircle(center, radius + 2.0f, ch.bolt_well_ring, 24, 1.0f);
 
     // Milled outer bolt head
-    draw_list->AddCircleFilled(center, radius, IM_COL32(48, 50, 56, 255));
-    draw_list->AddCircle(center, radius, IM_COL32(75, 80, 92, 220), 24, 1.2f);
-    draw_list->AddCircle(center, radius - 1.2f, IM_COL32(32, 33, 38, 180), 24, 1.0f);
+    draw_list->AddCircleFilled(center, radius, ch.bolt_head_fill);
+    draw_list->AddCircle(center, radius, ch.bolt_head_outer_ring, 24, 1.2f);
+    draw_list->AddCircle(center, radius - 1.2f, ch.bolt_head_inner_ring, 24, 1.0f);
 
     // Rim specular highlight (top-left) and shadow (bottom-right)
     draw_list->PathArcTo(center, radius - 0.5f, 3.4f, 5.2f, 12);
-    draw_list->PathStroke(IM_COL32(160, 170, 190, 220), 0, 1.2f);
+    draw_list->PathStroke(ch.bolt_specular_arc, 0, 1.2f);
 
     draw_list->PathArcTo(center, radius - 0.5f, 0.3f, 2.1f, 12);
-    draw_list->PathStroke(IM_COL32(18, 18, 22, 220), 0, 1.2f);
+    draw_list->PathStroke(ch.bolt_shadow_arc, 0, 1.2f);
 
     // Recessed hex socket with precalculated unit offsets
     const float r_hex = radius * 0.48f;
@@ -441,21 +501,33 @@ void CdBrushedMetal::RenderChassisBolt(ImDrawList* draw_list, const ImVec2& cent
     for (int i = 0; i < 6; ++i) {
         hex_pts[i] = ImVec2(center.x + r_hex * kHexUnitOffsets[i].x, center.y + r_hex * kHexUnitOffsets[i].y);
     }
-    draw_list->AddConvexPolyFilled(hex_pts, 6, IM_COL32(10, 10, 12, 255));
-    draw_list->AddPolyline(hex_pts, 6, IM_COL32(24, 24, 28, 255), ImDrawFlags_Closed, 1.0f);
-    draw_list->AddLine(hex_pts[0], hex_pts[1], IM_COL32(80, 85, 95, 160), 1.0f);
+    draw_list->AddConvexPolyFilled(hex_pts, 6, ch.bolt_hex_fill);
+    draw_list->AddPolyline(hex_pts, 6, ch.bolt_hex_outline, ImDrawFlags_Closed, 1.0f);
+    draw_list->AddLine(hex_pts[0], hex_pts[1], ch.bolt_hex_highlight, 1.0f);
 }
 
-void CdBrushedMetal::RenderBackground(ImDrawList* draw_list, const ImVec2& screen_pos, const ImVec2& screen_size) {
+void CdBrushedMetal::RenderBackground(ImDrawList* draw_list, const ImVec2& screen_pos,
+                                      const ImVec2& screen_size, const UiTheme& theme) {
     if (!draw_list) {
         return;
     }
 
-    const int target_w = static_cast<int>(screen_size.x);
-    const int target_h = static_cast<int>(screen_size.y);
+    const int logical_w = static_cast<int>(screen_size.x);
+    const int logical_h = static_cast<int>(screen_size.y);
 
-    if (cache_dirty_ || cached_texture_id_ == 0 || cached_width_ != target_w || cached_height_ != target_h) {
-        RebuildCache(target_w, target_h);
+    ImVec2 fb_scale(1.0f, 1.0f);
+    if (ImGui::GetCurrentContext() != nullptr) {
+        const ImVec2 io_scale = ImGui::GetIO().DisplayFramebufferScale;
+        fb_scale.x = (io_scale.x > 0.0f) ? io_scale.x : 1.0f;
+        fb_scale.y = (io_scale.y > 0.0f) ? io_scale.y : 1.0f;
+    }
+    const int target_fb_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(logical_w) * fb_scale.x)));
+    const int target_fb_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(logical_h) * fb_scale.y)));
+
+    if (cache_dirty_ || cached_texture_id_ == 0 ||
+        cached_width_ != target_fb_w || cached_height_ != target_fb_h ||
+        cached_logical_width_ != logical_w || cached_logical_height_ != logical_h) {
+        RebuildCache(logical_w, logical_h, fb_scale, theme);
     }
 
     if (cached_texture_id_ != 0) {
@@ -467,7 +539,7 @@ void CdBrushedMetal::RenderBackground(ImDrawList* draw_list, const ImVec2& scree
             ImVec2(1.0f, 0.0f)
         );
     } else {
-        RenderBackgroundDirect(draw_list, screen_pos, screen_size);
+        RenderBackgroundDirect(draw_list, screen_pos, screen_size, theme);
     }
 
     // 4 Corner heavy-duty faceplate bolts (classic Hi-Fi rack/chassis mount bolts)
@@ -475,17 +547,19 @@ void CdBrushedMetal::RenderBackground(ImDrawList* draw_list, const ImVec2& scree
     constexpr float bolt_margin_x = 18.0f;
     constexpr float bolt_margin_y = 16.0f;
     const ImVec2 max_pos(screen_pos.x + screen_size.x, screen_pos.y + screen_size.y);
-    RenderChassisBolt(draw_list, ImVec2(screen_pos.x + bolt_margin_x, screen_pos.y + bolt_margin_y), 6.5f);
-    RenderChassisBolt(draw_list, ImVec2(max_pos.x - bolt_margin_x, screen_pos.y + bolt_margin_y), 6.5f);
-    RenderChassisBolt(draw_list, ImVec2(screen_pos.x + bolt_margin_x, max_pos.y - bolt_margin_y), 6.5f);
-    RenderChassisBolt(draw_list, ImVec2(max_pos.x - bolt_margin_x, max_pos.y - bolt_margin_y), 6.5f);
+    RenderChassisBolt(draw_list, ImVec2(screen_pos.x + bolt_margin_x, screen_pos.y + bolt_margin_y), theme, 6.5f);
+    RenderChassisBolt(draw_list, ImVec2(max_pos.x - bolt_margin_x, screen_pos.y + bolt_margin_y), theme, 6.5f);
+    RenderChassisBolt(draw_list, ImVec2(screen_pos.x + bolt_margin_x, max_pos.y - bolt_margin_y), theme, 6.5f);
+    RenderChassisBolt(draw_list, ImVec2(max_pos.x - bolt_margin_x, max_pos.y - bolt_margin_y), theme, 6.5f);
 }
 
-void CdBrushedMetal::RenderBackgroundDirect(ImDrawList* draw_list, const ImVec2& screen_pos, const ImVec2& screen_size) {
+void CdBrushedMetal::RenderBackgroundDirect(ImDrawList* draw_list, const ImVec2& screen_pos,
+                                            const ImVec2& screen_size, const UiTheme& theme) {
     if (!draw_list) {
         return;
     }
 
+    const auto& ch = theme.chassis;
     const ImVec2 max_pos(screen_pos.x + screen_size.x, screen_pos.y + screen_size.y);
 
     if (texture_id_ != 0 && width_ > 0 && height_ > 0) {
@@ -511,65 +585,63 @@ void CdBrushedMetal::RenderBackgroundDirect(ImDrawList* draw_list, const ImVec2&
             }
         }
     } else {
-        draw_list->AddRectFilled(screen_pos, max_pos, IM_COL32(38, 39, 42, 255));
+        draw_list->AddRectFilled(screen_pos, max_pos, ch.metal.fallback_fill);
     }
 
     // Overhead ambient light gradient across the faceplate
     draw_list->AddRectFilledMultiColor(
         screen_pos,
         max_pos,
-        IM_COL32(255, 255, 255, 14),
-        IM_COL32(255, 255, 255, 14),
-        IM_COL32(0, 0, 0, 22),
-        IM_COL32(0, 0, 0, 22)
+        ch.metal.ambient_top,
+        ch.metal.ambient_top,
+        ch.metal.ambient_bottom,
+        ch.metal.ambient_bottom
     );
 
     // Machined top chamfer highlight lines (precision-cut aluminum faceplate top edge)
     draw_list->AddLine(ImVec2(screen_pos.x, screen_pos.y),
                        ImVec2(max_pos.x, screen_pos.y),
-                       IM_COL32(110, 115, 130, 210), 1.2f);
+                       ch.outer_chamfer.top, 1.2f);
     draw_list->AddLine(ImVec2(screen_pos.x, screen_pos.y + 1.2f),
                        ImVec2(max_pos.x, screen_pos.y + 1.2f),
-                       IM_COL32(65, 70, 80, 140), 1.0f);
+                       ch.outer_chamfer_secondary, 1.0f);
 
     // Bottom chassis shadow / contact lines
     draw_list->AddLine(ImVec2(screen_pos.x, max_pos.y - 1.0f),
                        ImVec2(max_pos.x, max_pos.y - 1.0f),
-                       IM_COL32(10, 10, 12, 220), 1.0f);
+                       ch.outer_chamfer.bottom, 1.0f);
     draw_list->AddLine(ImVec2(screen_pos.x, max_pos.y),
                        ImVec2(max_pos.x, max_pos.y),
-                       IM_COL32(4, 4, 6, 255), 1.0f);
+                       ch.outer_bottom_contact, 1.0f);
 
     // Left and right edge subtle depth shading
     draw_list->AddLine(ImVec2(screen_pos.x, screen_pos.y),
                        ImVec2(screen_pos.x, max_pos.y),
-                       IM_COL32(70, 75, 85, 140), 1.0f);
+                       ch.outer_chamfer.left, 1.0f);
     draw_list->AddLine(ImVec2(max_pos.x - 1.0f, screen_pos.y),
                        ImVec2(max_pos.x - 1.0f, max_pos.y),
-                       IM_COL32(14, 14, 16, 200), 1.0f);
+                       ch.outer_chamfer.right, 1.0f);
 }
 
-void CdBrushedMetal::RenderPanelChassis(ImDrawList* draw_list, const ImVec2& min_pos, const ImVec2& max_pos, float rounding) {
+void CdBrushedMetal::RenderPanelChassis(ImDrawList* draw_list, const ImVec2& min_pos,
+                                        const ImVec2& max_pos, const UiTheme& theme, float rounding) {
     if (!draw_list) {
         return;
     }
 
+    const auto& ch = theme.chassis;
     // The brushed metal background spans the entire window faceplate. The panel modules
     // sit seamlessly on this surface; a subtle recess tint and milled bezel create
     // authentic physical modular depth without redundant texture redraws or state changes.
-    draw_list->AddRectFilled(min_pos, max_pos, IM_COL32(0, 0, 0, 32), rounding);
+    draw_list->AddRectFilled(min_pos, max_pos, ch.panel_recess_tint, rounding);
 
     // Outer precision-milled metallic bezel
-    draw_list->AddRect(min_pos, max_pos, IM_COL32(52, 54, 60, 255), rounding, 0, 1.5f);
+    draw_list->AddRect(min_pos, max_pos, ch.panel_bezel, rounding, 0, 1.5f);
 
     // Chamfer highlight on top edge of panel
     draw_list->AddLine(ImVec2(min_pos.x + rounding, min_pos.y),
                        ImVec2(max_pos.x - rounding, min_pos.y),
-                       IM_COL32(80, 85, 96, 180), 1.0f);
-}
-
-CdBrushedMetal& GetBrushedMetal() {
-    return g_brushed_metal_instance;
+                       ch.panel_top_highlight, 1.0f);
 }
 
 } // namespace mycds::gui

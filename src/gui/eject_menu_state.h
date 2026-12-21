@@ -101,14 +101,15 @@ public:
     [[nodiscard]] std::vector<const LibraryEntry*> filtered_entries() const;
 
     void set_selected_index(std::size_t index);
-    [[nodiscard]] std::size_t selected_index() const;
+    void clear_selection();
+    [[nodiscard]] std::optional<std::size_t> selected_index() const;
 
 private:
     std::vector<LibraryEntry> entries_{};
     std::string search_query_{};
     std::string genre_filter_{};
     LibrarySortMode sort_mode_{LibrarySortMode::Relevance};
-    std::size_t selected_index_{0};
+    std::optional<std::size_t> selected_index_{};
 };
 
 // -----------------------------------------------------------------------------
@@ -162,6 +163,9 @@ struct PersistentUiState {
     int last_track{1};
     double last_position_seconds{0.0};
 };
+
+/// Case-folds UTF-8 text (ASCII, Cyrillic, Latin-1/Extended-A, Greek) for case-insensitive matching.
+[[nodiscard]] std::string to_lower_utf8(std::string_view text);
 
 /// Parses a time string ("90", "45.5", "01:30", "01:30.5", "1:02:03") into seconds.
 [[nodiscard]] std::optional<double> parse_seek_time_seconds(std::string_view text);

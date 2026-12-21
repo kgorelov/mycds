@@ -6,28 +6,11 @@
 #include <string>
 
 #include "cd_brushed_metal.h"
+#include "cd_ui_style.h"
 
 namespace mycds::gui {
 
 namespace {
-
-// Palette constants
-constexpr ImU32 kAmberLitCore = IM_COL32(255, 175, 20, 255);
-constexpr ImU32 kAmberLitGlow = IM_COL32(255, 130, 0, 75);
-constexpr ImU32 kAmberUnlit   = IM_COL32(46, 22, 6, 210);
-
-constexpr ImU32 kGreenLitCore = IM_COL32(65, 255, 115, 255);
-constexpr ImU32 kGreenLitGlow = IM_COL32(35, 210, 75, 75);
-constexpr ImU32 kGreenUnlit   = IM_COL32(14, 42, 18, 220);
-
-constexpr ImU32 kRedLitCore   = IM_COL32(255, 60, 50, 255);
-constexpr ImU32 kRedLitGlow   = IM_COL32(230, 40, 30, 85);
-constexpr ImU32 kRedUnlit     = IM_COL32(46, 14, 12, 210);
-
-constexpr ImU32 kGlassBg      = IM_COL32(10, 8, 7, 255);
-constexpr ImU32 kBezelDark    = IM_COL32(18, 18, 20, 255);
-constexpr ImU32 kBezelLight   = IM_COL32(50, 50, 54, 255);
-constexpr ImU32 kChassisFrame = IM_COL32(28, 28, 32, 255);
 
 // 7-segment bitmasks (Bits: 0:A, 1:B, 2:C, 3:D, 4:E, 5:F, 6:G)
 uint8_t GetSegmentMask(char c) {
@@ -135,10 +118,10 @@ static const DigitTemplate kDefaultDigitTemplate = []() {
 }();
 
 void DrawSevenSegmentDigit(ImDrawList* draw_list, ImVec2 origin, ImVec2 size,
-                           char c, float slant_factor = 0.08f,
-                           ImU32 lit_core = kAmberLitCore,
-                           ImU32 lit_glow = kAmberLitGlow,
-                           ImU32 unlit_col = kAmberUnlit) {
+                           char c, float slant_factor,
+                           ImU32 lit_core,
+                           ImU32 lit_glow,
+                           ImU32 unlit_col) {
     const uint8_t mask = GetSegmentMask(c);
 
     // Fast-path: use precalculated template for standard 40x76 digit with 0.08 slant
@@ -272,10 +255,10 @@ void DrawSevenSegmentDigit(ImDrawList* draw_list, ImVec2 origin, ImVec2 size,
 }
 
 void DrawColon(ImDrawList* draw_list, ImVec2 origin, ImVec2 size, bool lit,
-               float slant_factor = 0.08f,
-               ImU32 lit_core = kAmberLitCore,
-               ImU32 lit_glow = kAmberLitGlow,
-               ImU32 unlit_col = kAmberUnlit) {
+               float slant_factor,
+               ImU32 lit_core,
+               ImU32 lit_glow,
+               ImU32 unlit_col) {
     const float w = size.x;
     const float h = size.y;
     const float r = w * 0.22f;
@@ -414,6 +397,8 @@ void DrawCddbGraphic(ImDrawList* draw_list, ImVec2 center, float size, ImU32 col
 } // namespace
 
 void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
+    const UiTheme& theme = GetActiveUiTheme();
+    const auto& disp = theme.display;
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
 
     const float widget_width = (user_size.x > 0.0f) ? user_size.x : 660.0f;
@@ -426,13 +411,17 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
     ImGui::Dummy(ImVec2(widget_width, widget_height));
 
     // Outer Chassis Frame (Brushed metal / chassis appearance)
-    GetBrushedMetal().RenderPanelChassis(draw_list, screen_pos, display_end, 10.0f);
+    DrawActivePanelChassis(draw_list, screen_pos, display_end, theme, 10.0f);
+
+    const ImU32 ind_lit_core = disp.primary_segment.lit_core;
+    const ImU32 ind_lit_glow = disp.primary_segment.lit_glow;
+    const ImU32 ind_unlit = disp.primary_segment.unlit;
+    const ImU32 ind_text = disp.header_text;
+    const ImU32 ind_muted = disp.muted_text;
 
     // Screw accents in corners
     auto draw_screw = [&](ImVec2 pos) {
-        draw_list->AddCircleFilled(pos, 3.5f, IM_COL32(40, 40, 44, 255));
-        draw_list->AddCircle(pos, 3.5f, IM_COL32(70, 70, 76, 255), 12, 1.0f);
-        draw_list->AddLine(ImVec2(pos.x - 2.0f, pos.y), ImVec2(pos.x + 2.0f, pos.y), IM_COL32(20, 20, 22, 255), 1.0f);
+        DrawChassisScrew(draw_list, pos, theme);
     };
     draw_screw(ImVec2(screen_pos.x + 12.0f, screen_pos.y + 12.0f));
     draw_screw(ImVec2(display_end.x - 12.0f, screen_pos.y + 12.0f));
@@ -446,20 +435,20 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
     const float glass_h = glass_max.y - glass_min.y;
 
     // Recessed bezel shadow and border
-    draw_list->AddRectFilled(glass_min, glass_max, kGlassBg, 6.0f);
-    draw_list->AddRect(glass_min, glass_max, kBezelDark, 6.0f, 0, 2.5f);
+    draw_list->AddRectFilled(glass_min, glass_max, disp.glass_bg, 6.0f);
+    draw_list->AddRect(glass_min, glass_max, disp.glass_bezel, 6.0f, 0, 2.5f);
     draw_list->AddLine(ImVec2(glass_min.x + 1.0f, glass_max.y),
                        ImVec2(glass_max.x - 1.0f, glass_max.y),
-                       IM_COL32(60, 60, 65, 180), 1.0f);
+                       disp.glass_bottom_highlight, 1.0f);
 
     // Subtle glass reflection sheen across top half
     draw_list->AddRectFilledMultiColor(
         glass_min,
         ImVec2(glass_max.x, glass_min.y + glass_h * 0.45f),
-        IM_COL32(255, 255, 255, 16),
-        IM_COL32(255, 255, 255, 10),
-        IM_COL32(255, 255, 255, 0),
-        IM_COL32(255, 255, 255, 0)
+        disp.glass_glare_top_left,
+        disp.glass_glare_top_right,
+        0,
+        0
     );
 
     // Upper Silkscreen / VFD Status Row
@@ -467,29 +456,29 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
 
     // Left brand header
     draw_list->AddText(ImVec2(glass_min.x + 20.0f, header_y),
-                       IM_COL32(160, 110, 50, 180), "COMPACT DISC DIGITAL AUDIO");
+                       ind_muted, "COMPACT DISC DIGITAL AUDIO");
 
     // Status indicators
     const bool has_disc = model.has_disc();
     const bool is_rec = model.is_recording();
     const bool is_play = has_disc && model.is_playing();
     const bool is_pause = has_disc && !is_play && !is_rec;
-    const ImU32 play_col = is_play ? kAmberLitCore : kAmberUnlit;
-    const ImU32 pause_col = is_pause ? kAmberLitCore : kAmberUnlit;
+    const ImU32 play_col = is_play ? ind_lit_core : ind_unlit;
+    const ImU32 pause_col = is_pause ? ind_lit_core : ind_unlit;
 
     if (is_play) {
-        draw_list->AddText(ImVec2(glass_min.x + 280.0f, header_y), kAmberLitGlow, "> PLAY");
+        draw_list->AddText(ImVec2(glass_min.x + 280.0f, header_y), ind_lit_glow, "> PLAY");
     }
     draw_list->AddText(ImVec2(glass_min.x + 280.0f, header_y), play_col, "> PLAY");
 
     if (is_pause) {
-        draw_list->AddText(ImVec2(glass_min.x + 345.0f, header_y), kAmberLitGlow, "|| PAUSE");
+        draw_list->AddText(ImVec2(glass_min.x + 345.0f, header_y), ind_lit_glow, "|| PAUSE");
     }
     draw_list->AddText(ImVec2(glass_min.x + 345.0f, header_y), pause_col, "|| PAUSE");
 
     if (is_rec) {
-        draw_list->AddText(ImVec2(glass_min.x + 420.0f, header_y), kRedLitGlow, "[o] REC");
-        draw_list->AddText(ImVec2(glass_min.x + 420.0f, header_y), kRedLitCore, "[o] REC");
+        draw_list->AddText(ImVec2(glass_min.x + 420.0f, header_y), disp.record_segment.lit_glow, "[o] REC");
+        draw_list->AddText(ImVec2(glass_min.x + 420.0f, header_y), disp.record_segment.lit_core, "[o] REC");
     }
 
     // Track and Time Headers above 7-segment displays
@@ -500,7 +489,7 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
 
     // "TRACK" label
     draw_list->AddText(ImVec2(glass_min.x + 40.0f, seg_y - 2.0f),
-                       IM_COL32(180, 130, 60, 200), "TRACK");
+                       ind_text, "TRACK");
 
     // "TOTAL" label
     char total_tracks_buf[16];
@@ -510,10 +499,10 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
         std::snprintf(total_tracks_buf, sizeof(total_tracks_buf), "/ --");
     }
     draw_list->AddText(ImVec2(glass_min.x + 145.0f, seg_y + 40.0f),
-                       IM_COL32(150, 100, 40, 190), total_tracks_buf);
+                       ind_muted, total_tracks_buf);
 
-    // "MIN" and "SEC" labels (turn red during recording emulation, normal amber otherwise)
-    const ImU32 label_time_col = is_rec ? IM_COL32(230, 70, 60, 220) : IM_COL32(180, 130, 60, 200);
+    // "MIN" and "SEC" labels (turn red during recording emulation, normal indicator otherwise)
+    const ImU32 label_time_col = is_rec ? disp.record_segment.lit_highlight : ind_text;
     draw_list->AddText(ImVec2(glass_min.x + 295.0f, seg_y - 2.0f),
                        label_time_col, "MIN");
     draw_list->AddText(ImVec2(glass_min.x + 440.0f, seg_y - 2.0f),
@@ -535,18 +524,20 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
 
     const float digits_start_y = seg_y + 14.0f;
 
-    // Track Digits (2 digits - normal amber)
+    // Track Digits (2 digits - normal indicator color)
     float cur_x = glass_min.x + 35.0f;
     DrawSevenSegmentDigit(draw_list, ImVec2(cur_x, digits_start_y),
-                          ImVec2(seg_digit_w, seg_digit_h), track_buf[0]);
+                          ImVec2(seg_digit_w, seg_digit_h), track_buf[0], 0.08f,
+                          ind_lit_core, ind_lit_glow, ind_unlit);
     cur_x += seg_digit_w + seg_digit_gap;
     DrawSevenSegmentDigit(draw_list, ImVec2(cur_x, digits_start_y),
-                          ImVec2(seg_digit_w, seg_digit_h), track_buf[1]);
+                          ImVec2(seg_digit_w, seg_digit_h), track_buf[1], 0.08f,
+                          ind_lit_core, ind_lit_glow, ind_unlit);
 
-    // Time Counter Digits: red when recording, amber when normal
-    const ImU32 timer_lit_core = is_rec ? kRedLitCore : kAmberLitCore;
-    const ImU32 timer_lit_glow = is_rec ? kRedLitGlow : kAmberLitGlow;
-    const ImU32 timer_unlit_col = is_rec ? kRedUnlit : kAmberUnlit;
+    // Time Counter Digits: red when recording, normal indicator when not
+    const ImU32 timer_lit_core = is_rec ? disp.record_segment.lit_core : ind_lit_core;
+    const ImU32 timer_lit_glow = is_rec ? disp.record_segment.lit_glow : ind_lit_glow;
+    const ImU32 timer_unlit_col = is_rec ? disp.record_segment.unlit : ind_unlit;
 
     // Time Digits (Minutes : Seconds)
     cur_x = glass_min.x + 265.0f;
@@ -592,15 +583,15 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
     {
         const ImVec2 tile_pos(glass_min.x + 10.0f + 0 * (ind_tile_w + 10.0f), indicator_y);
         const bool repeat_on = (model.repeat_mode() != RepeatMode::Off);
-        const ImU32 col_core = repeat_on ? kGreenLitCore : kGreenUnlit;
-        const ImU32 col_glow = repeat_on ? kGreenLitGlow : 0;
+        const ImU32 col_core = repeat_on ? disp.status_ok.lit_core : disp.status_ok.unlit;
+        const ImU32 col_glow = repeat_on ? disp.status_ok.lit_glow : 0;
         const float text_y = tile_pos.y + (ind_tile_h - ImGui::GetTextLineHeight()) * 0.5f;
 
         // Background slot
         draw_list->AddRectFilled(tile_pos, ImVec2(tile_pos.x + ind_tile_w, tile_pos.y + ind_tile_h),
-                                 IM_COL32(8, 16, 10, 200), 4.0f);
+                                 disp.tile_bg, 4.0f);
         draw_list->AddRect(tile_pos, ImVec2(tile_pos.x + ind_tile_w, tile_pos.y + ind_tile_h),
-                           repeat_on ? IM_COL32(30, 90, 45, 180) : IM_COL32(18, 30, 20, 180), 4.0f);
+                           repeat_on ? disp.tile_border_ok : disp.tile_border_unlit, 4.0f);
 
         // Graphic icon
         DrawRepeatGraphic(draw_list, ImVec2(tile_pos.x + 20.0f, tile_pos.y + ind_tile_h * 0.5f),
@@ -625,7 +616,7 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
         }
         if (ImGui::IsItemHovered()) {
             draw_list->AddRect(tile_pos, ImVec2(tile_pos.x + ind_tile_w, tile_pos.y + ind_tile_h),
-                               IM_COL32(120, 255, 150, 120), 4.0f);
+                               disp.tile_hover_ok, 4.0f);
         }
     }
 
@@ -633,14 +624,14 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
     {
         const ImVec2 tile_pos(glass_min.x + 10.0f + 1 * (ind_tile_w + 10.0f), indicator_y);
         const bool shuffle_on = model.is_shuffle();
-        const ImU32 col_core = shuffle_on ? kGreenLitCore : kGreenUnlit;
-        const ImU32 col_glow = shuffle_on ? kGreenLitGlow : 0;
+        const ImU32 col_core = shuffle_on ? disp.status_ok.lit_core : disp.status_ok.unlit;
+        const ImU32 col_glow = shuffle_on ? disp.status_ok.lit_glow : 0;
         const float text_y = tile_pos.y + (ind_tile_h - ImGui::GetTextLineHeight()) * 0.5f;
 
         draw_list->AddRectFilled(tile_pos, ImVec2(tile_pos.x + ind_tile_w, tile_pos.y + ind_tile_h),
-                                 IM_COL32(8, 16, 10, 200), 4.0f);
+                                 disp.tile_bg, 4.0f);
         draw_list->AddRect(tile_pos, ImVec2(tile_pos.x + ind_tile_w, tile_pos.y + ind_tile_h),
-                           shuffle_on ? IM_COL32(30, 90, 45, 180) : IM_COL32(18, 30, 20, 180), 4.0f);
+                           shuffle_on ? disp.tile_border_ok : disp.tile_border_unlit, 4.0f);
 
         DrawShuffleGraphic(draw_list, ImVec2(tile_pos.x + 12.0f, tile_pos.y + 9.0f),
                            18.0f, col_core, col_glow, shuffle_on);
@@ -656,14 +647,14 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
         }
         if (ImGui::IsItemHovered()) {
             draw_list->AddRect(tile_pos, ImVec2(tile_pos.x + ind_tile_w, tile_pos.y + ind_tile_h),
-                               IM_COL32(120, 255, 150, 120), 4.0f);
+                               disp.tile_hover_ok, 4.0f);
         }
     }
 
     // Indicator 3: CLOUD
     {
         const ImVec2 tile_pos(glass_min.x + 10.0f + 2 * (ind_tile_w + 10.0f), indicator_y);
-        ImU32 col_core = kGreenUnlit;
+        ImU32 col_core = disp.status_ok.unlit;
         ImU32 col_glow = 0;
         bool is_lit = false;
         const float text_y = tile_pos.y + (ind_tile_h - ImGui::GetTextLineHeight()) * 0.5f;
@@ -671,19 +662,19 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
         if (cloud_active) {
             is_lit = true;
             if (is_connected) {
-                col_core = kGreenLitCore;
-                col_glow = kGreenLitGlow;
+                col_core = disp.status_ok.lit_core;
+                col_glow = disp.status_ok.lit_glow;
             } else {
-                col_core = kRedLitCore;
-                col_glow = kRedLitGlow;
+                col_core = disp.status_error.lit_core;
+                col_glow = disp.status_error.lit_glow;
             }
         }
 
         draw_list->AddRectFilled(tile_pos, ImVec2(tile_pos.x + ind_tile_w, tile_pos.y + ind_tile_h),
-                                 IM_COL32(8, 16, 10, 200), 4.0f);
+                                 disp.tile_bg, 4.0f);
         draw_list->AddRect(tile_pos, ImVec2(tile_pos.x + ind_tile_w, tile_pos.y + ind_tile_h),
-                           is_lit ? (is_connected ? IM_COL32(30, 90, 45, 180) : IM_COL32(110, 30, 25, 180))
-                                  : IM_COL32(18, 30, 20, 180), 4.0f);
+                           is_lit ? (is_connected ? disp.tile_border_ok : disp.tile_border_error)
+                                  : disp.tile_border_unlit, 4.0f);
 
         DrawCloudGraphic(draw_list, ImVec2(tile_pos.x + 22.0f, tile_pos.y + ind_tile_h * 0.5f),
                          20.0f, col_core, col_glow, is_lit);
@@ -704,9 +695,9 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
     {
         const ImVec2 tile_pos(glass_min.x + 10.0f + 3 * (ind_tile_w + 10.0f), indicator_y);
         const CddbStatus cddb_status = model.cddb_status();
-        ImU32 col_core = kGreenUnlit;
+        ImU32 col_core = disp.status_ok.unlit;
         ImU32 col_glow = 0;
-        ImU32 border_col = IM_COL32(18, 30, 20, 180);
+        ImU32 border_col = disp.tile_border_unlit;
         bool is_lit = false;
         const float text_y = tile_pos.y + (ind_tile_h - ImGui::GetTextLineHeight()) * 0.5f;
 
@@ -717,28 +708,28 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
                 const bool blink_on = (std::fmod(model.uptime_seconds(), 0.25) < 0.125);
                 if (blink_on) {
                     is_lit = true;
-                    col_core = kGreenLitCore;
-                    col_glow = kGreenLitGlow;
-                    border_col = IM_COL32(30, 90, 45, 180);
+                    col_core = disp.status_ok.lit_core;
+                    col_glow = disp.status_ok.lit_glow;
+                    border_col = disp.tile_border_ok;
                 }
                 break;
             }
             case CddbStatus::Succeeded:
                 is_lit = true;
-                col_core = kGreenLitCore;
-                col_glow = kGreenLitGlow;
-                border_col = IM_COL32(30, 90, 45, 180);
+                col_core = disp.status_ok.lit_core;
+                col_glow = disp.status_ok.lit_glow;
+                border_col = disp.tile_border_ok;
                 break;
             case CddbStatus::Failed:
                 is_lit = true;
-                col_core = kRedLitCore;
-                col_glow = kRedLitGlow;
-                border_col = IM_COL32(110, 30, 25, 180);
+                col_core = disp.status_error.lit_core;
+                col_glow = disp.status_error.lit_glow;
+                border_col = disp.tile_border_error;
                 break;
         }
 
         draw_list->AddRectFilled(tile_pos, ImVec2(tile_pos.x + ind_tile_w, tile_pos.y + ind_tile_h),
-                                 IM_COL32(8, 16, 10, 200), 4.0f);
+                                 disp.tile_bg, 4.0f);
         draw_list->AddRect(tile_pos, ImVec2(tile_pos.x + ind_tile_w, tile_pos.y + ind_tile_h),
                            border_col, 4.0f);
 
@@ -759,7 +750,7 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
         if (ImGui::IsItemHovered()) {
             if (cddb_status == CddbStatus::Failed) {
                 draw_list->AddRect(tile_pos, ImVec2(tile_pos.x + ind_tile_w, tile_pos.y + ind_tile_h),
-                                   IM_COL32(255, 120, 120, 140), 4.0f);
+                                   disp.tile_hover_error, 4.0f);
                 ImGui::SetTooltip("CDDB lookup failed — click to retry");
             } else if (cddb_status == CddbStatus::Querying) {
                 ImGui::SetTooltip("Querying CDDB...");
@@ -816,10 +807,10 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
             ? std::clamp(static_cast<int>(std::floor(hover_frac * kProgressSegments)), 0, kProgressSegments - 1)
             : -1;
 
-        const ImU32 seg_lit_core = is_rec ? kRedLitCore : kAmberLitCore;
-        const ImU32 seg_glow_outer = is_rec ? IM_COL32(230, 40, 30, 45) : IM_COL32(255, 110, 0, 45);
-        const ImU32 seg_glow_inner = is_rec ? IM_COL32(230, 40, 30, 120) : IM_COL32(255, 130, 0, 120);
-        const ImU32 seg_unlit = is_rec ? kRedUnlit : kAmberUnlit;
+        const ImU32 seg_lit_core = is_rec ? disp.record_segment.lit_core : ind_lit_core;
+        const ImU32 seg_glow_outer = is_rec ? disp.record_segment.lit_glow : disp.progress_glow_outer;
+        const ImU32 seg_glow_inner = is_rec ? disp.record_segment.lit_glow : disp.progress_glow_inner;
+        const ImU32 seg_unlit = is_rec ? disp.record_segment.unlit : ind_unlit;
 
         for (int i = 0; i < kProgressSegments; ++i) {
             const float sx = bar_x + static_cast<float>(i) * (seg_w + kSegGap);
@@ -837,7 +828,7 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
                 draw_list->AddRectFilled(s_min, s_max, seg_lit_core, 1.0f);
             } else if (is_hover_marker) {
                 draw_list->AddRect(s_min, s_max, seg_glow_inner, 1.5f, 0, 3.0f);
-                draw_list->AddRectFilled(s_min, s_max, IM_COL32(180, 115, 20, 220), 1.0f);
+                draw_list->AddRectFilled(s_min, s_max, disp.progress_hover_fill, 1.0f);
             } else {
                 draw_list->AddRectFilled(s_min, s_max, seg_unlit, 1.0f);
             }
@@ -846,7 +837,7 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
                 draw_list->AddRect(
                     ImVec2(s_min.x - 1.0f, s_min.y - 1.0f),
                     ImVec2(s_max.x + 1.0f, s_max.y + 1.0f),
-                    IM_COL32(255, 220, 120, 230), 1.0f, 0, 1.2f);
+                    disp.progress_hover_outline, 1.0f, 0, 1.2f);
             }
         }
 

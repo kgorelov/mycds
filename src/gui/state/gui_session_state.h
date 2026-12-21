@@ -1,0 +1,101 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "gui/cd_display_model.h"
+#include "gui/eject_menu_state.h"
+#include "source/physical_cd_source.hpp"
+
+namespace mycds::gui {
+
+/// Tracks short-click vs. long-press seeking for transport Prev/Next buttons.
+struct SeekHoldTracker {
+    double press_start_time{0.0};
+    bool is_held{false};
+    bool did_long_press{false};
+
+    template <typename ShortClickFn, typename HoldSeekFn>
+    void update(bool button_active, double now, double dt, bool shift_down,
+                ShortClickFn&& on_short_click, HoldSeekFn&& on_hold_seek) {
+        if (button_active) {
+            if (!is_held) {
+                is_held = true;
+                press_start_time = now;
+                did_long_press = false;
+            } else if ((now - press_start_time) > 0.38) {
+                did_long_press = true;
+                const double speed = shift_down ? 60.0 : 20.0;
+                on_hold_seek(speed * dt);
+            }
+        } else if (is_held) {
+            if (!did_long_press) {
+                on_short_click();
+            }
+            is_held = false;
+            did_long_press = false;
+        }
+    }
+};
+
+struct CdDriveScreenState {
+    bool initialized{false};
+    std::vector<mycds::CdDriveInfo> drives{};
+    int selected_index{0};
+    std::string status_message{};
+    bool status_is_error{false};
+};
+
+struct ImageBrowserViewState {
+    bool initialized{false};
+    FileBrowserState browser{};
+    char path_buf[512]{};
+    std::filesystem::path synced_dir{};
+    bool parent_selected{false};
+};
+
+struct LibraryScreenViewState {
+    LibraryCatalogState catalog{};
+    char search_buf[128]{};
+};
+
+struct DiskInfoViewState {
+    DiskInfoState info{};
+    int narrow_tab{0}; // 0 = Cover, 1 = Album Info, 2 = Tracks Info
+};
+
+struct SettingsViewState {
+    int active_tab{0};
+    std::string status_message{};
+};
+
+/// Engine-agnostic presentation state shared across all widgets, screens, and UI engines.
+/// Eliminates hidden function-local static variables so UI state is explicit and testable.
+struct GuiSessionState {
+    CdDisplayModel model;
+    PersistentUiState persistent{};
+
+    // Player view transient interaction state
+    SeekHoldTracker prev_seek{};
+    SeekHoldTracker next_seek{};
+    int playlist_dblclick_suppress_track{-1};
+    double volume_key_hold_seconds{0.0};
+
+    // Eject menu per-screen state
+    EjectMenuScreen previous_eject_screen{EjectMenuScreen::Cd};
+    CdDriveScreenState cd_screen{};
+    ImageBrowserViewState image_screen{};
+    LibraryScreenViewState library_screen{};
+    DiskInfoViewState disk_info_screen{};
+    SettingsViewState settings_screen{};
+
+    GuiSessionState();
+    explicit GuiSessionState(mycds::PlaybackControllerConfig controller_config);
+
+    void load_persistent_state();
+    void save_persistent_state() const;
+    void persist_playback_position();
+};
+
+} // namespace mycds::gui

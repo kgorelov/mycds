@@ -3,21 +3,78 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <set>
 #include <sstream>
 #include <system_error>
 
+#include "gui/state/json_kv.h"
+
 namespace mycds::gui {
 
 namespace {
 
-std::string to_lower_ascii(std::string s) {
-    for (char& ch : s) {
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+std::uint32_t lowercase_codepoint(std::uint32_t cp) {
+    if (cp >= 'A' && cp <= 'Z') {
+        return cp + ('a' - 'A');
     }
-    return s;
+    if ((cp >= 0x00C0 && cp <= 0x00D6) || (cp >= 0x00D8 && cp <= 0x00DE)) {
+        return cp + 0x20;
+    }
+    if ((cp >= 0x0100 && cp <= 0x012E) ||
+        (cp >= 0x0132 && cp <= 0x0136) ||
+        (cp >= 0x014A && cp <= 0x0176)) {
+        return (cp % 2 == 0) ? (cp + 1) : cp;
+    }
+    if ((cp >= 0x0139 && cp <= 0x0147) ||
+        (cp >= 0x0179 && cp <= 0x017D)) {
+        return (cp % 2 == 1) ? (cp + 1) : cp;
+    }
+    if (cp == 0x0178) {
+        return 0x00FF;
+    }
+    if (cp >= 0x0391 && cp <= 0x03AB && cp != 0x03A2) {
+        return cp + 0x20;
+    }
+    if (cp >= 0x0400 && cp <= 0x040F) {
+        return cp + 0x50;
+    }
+    if (cp >= 0x0410 && cp <= 0x042F) {
+        return cp + 0x20;
+    }
+    if ((cp >= 0x0460 && cp <= 0x0480) ||
+        (cp >= 0x048A && cp <= 0x04BE) ||
+        (cp >= 0x04D0 && cp <= 0x04FE)) {
+        return (cp % 2 == 0) ? (cp + 1) : cp;
+    }
+    if (cp >= 0x04C1 && cp <= 0x04CD) {
+        return (cp % 2 == 1) ? (cp + 1) : cp;
+    }
+    return cp;
+}
+
+void append_utf8(std::string& out, std::uint32_t cp) {
+    if (cp <= 0x7F) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7FF) {
+        out.push_back(static_cast<char>(0xC0 | ((cp >> 6) & 0x1F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp <= 0xFFFF) {
+        out.push_back(static_cast<char>(0xE0 | ((cp >> 12) & 0x0F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | ((cp >> 18) & 0x07)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+std::string to_lower_ascii(std::string_view s) {
+    return to_lower_utf8(s);
 }
 
 std::filesystem::path default_start_directory() {
@@ -358,6 +415,29 @@ std::vector<LibraryEntry> create_mock_library_entries() {
                 {6, 200, "Songbird"},
                 {7, 270, "The Chain"}
             }
+        },
+        {
+            "Мумий Тролль",
+            "Морская",
+            1997,
+            "Russian Rock",
+            "2026-12-19",
+            {
+                {1, 157, "Вдруг ушли поезда"},
+                {2, 139, "Девочка"},
+                {3, 159, "Владивосток 2000"},
+                {4, 140, "Утекай"},
+                {5, 177, "Кот кота"},
+                {6, 226, "Морская болезнь"},
+                {7, 231, "Новая луна апреля"},
+                {8, 183, "Роза Люксембург"},
+                {9, 179, "Забавы"},
+                {10, 191, "Скорость"},
+                {11, 238, "Инопланетный гость"},
+                {12, 173, "Странные игры"},
+                {13, 231, "Сиамские сердца"},
+                {14, 142, "Время года"}
+            }
         }
     };
 }
@@ -400,7 +480,11 @@ LibraryCatalogState::LibraryCatalogState(std::vector<LibraryEntry> entries)
 
 void LibraryCatalogState::set_search_query(const std::string& query) {
     search_query_ = query;
-    selected_index_ = 0;
+    if (search_query_.empty()) {
+        selected_index_.reset();
+    } else {
+        selected_index_ = 0;
+    }
 }
 
 const std::string& LibraryCatalogState::search_query() const {
@@ -409,7 +493,11 @@ const std::string& LibraryCatalogState::search_query() const {
 
 void LibraryCatalogState::set_genre_filter(const std::string& genre) {
     genre_filter_ = genre;
-    selected_index_ = 0;
+    if (search_query_.empty()) {
+        selected_index_.reset();
+    } else {
+        selected_index_ = 0;
+    }
 }
 
 const std::string& LibraryCatalogState::genre_filter() const {
@@ -418,7 +506,11 @@ const std::string& LibraryCatalogState::genre_filter() const {
 
 void LibraryCatalogState::set_sort_mode(LibrarySortMode mode) {
     sort_mode_ = mode;
-    selected_index_ = 0;
+    if (search_query_.empty()) {
+        selected_index_.reset();
+    } else {
+        selected_index_ = 0;
+    }
 }
 
 LibrarySortMode LibraryCatalogState::sort_mode() const {
@@ -498,7 +590,11 @@ void LibraryCatalogState::set_selected_index(std::size_t index) {
     selected_index_ = index;
 }
 
-std::size_t LibraryCatalogState::selected_index() const {
+void LibraryCatalogState::clear_selection() {
+    selected_index_.reset();
+}
+
+std::optional<std::size_t> LibraryCatalogState::selected_index() const {
     return selected_index_;
 }
 
@@ -640,83 +736,6 @@ std::filesystem::path config_file_path(const char* filename, const char* fallbac
     return std::filesystem::path(fallback_name);
 }
 
-std::string escape_json_string(const std::string& input) {
-    std::string out;
-    out.reserve(input.size() + 8);
-    for (char ch : input) {
-        switch (ch) {
-            case '\\':
-                out += "\\\\";
-                break;
-            case '"':
-                out += "\\\"";
-                break;
-            case '\n':
-                out += "\\n";
-                break;
-            case '\r':
-                out += "\\r";
-                break;
-            case '\t':
-                out += "\\t";
-                break;
-            default:
-                out.push_back(ch);
-                break;
-        }
-    }
-    return out;
-}
-
-std::string parse_json_string_key(const std::string& content, const std::string& key,
-                                  const std::string& default_val) {
-    const auto pos = content.find("\"" + key + "\"");
-    if (pos == std::string::npos) {
-        return default_val;
-    }
-    const auto colon = content.find(':', pos);
-    if (colon == std::string::npos) {
-        return default_val;
-    }
-    const auto first_quote = content.find('"', colon + 1);
-    if (first_quote == std::string::npos) {
-        return default_val;
-    }
-
-    std::string result;
-    for (std::size_t i = first_quote + 1; i < content.size(); ++i) {
-        const char ch = content[i];
-        if (ch == '\\' && i + 1 < content.size()) {
-            const char next = content[++i];
-            switch (next) {
-                case '\\':
-                    result.push_back('\\');
-                    break;
-                case '"':
-                    result.push_back('"');
-                    break;
-                case 'n':
-                    result.push_back('\n');
-                    break;
-                case 'r':
-                    result.push_back('\r');
-                    break;
-                case 't':
-                    result.push_back('\t');
-                    break;
-                default:
-                    result.push_back(next);
-                    break;
-            }
-        } else if (ch == '"') {
-            return result;
-        } else {
-            result.push_back(ch);
-        }
-    }
-    return default_val;
-}
-
 } // namespace
 
 std::filesystem::path default_settings_path() {
@@ -736,104 +755,64 @@ AppSettings load_app_settings(const std::filesystem::path& path) {
 
     std::ostringstream ss;
     ss << in.rdbuf();
-    const std::string content = ss.str();
+    const auto parsed = parse_json(ss.str());
+    if (!parsed.has_value() || !parsed->is_object()) {
+        return settings;
+    }
+    const JsonValue& root = *parsed;
 
-    auto parse_bool_key = [&](const std::string& key, bool default_val) {
-        const auto pos = content.find("\"" + key + "\"");
-        if (pos == std::string::npos) {
-            return default_val;
-        }
-        const auto colon = content.find(':', pos);
-        if (colon == std::string::npos) {
-            return default_val;
-        }
-        const auto true_pos = content.find("true", colon);
-        const auto false_pos = content.find("false", colon);
-        const auto newline_pos = content.find('\n', colon);
-        if (true_pos != std::string::npos && (newline_pos == std::string::npos || true_pos < newline_pos)) {
-            if (false_pos == std::string::npos || true_pos < false_pos) {
-                return true;
-            }
-        }
-        if (false_pos != std::string::npos && (newline_pos == std::string::npos || false_pos < newline_pos)) {
-            return false;
-        }
-        return default_val;
-    };
+    settings.play_when_started = root.get_bool("play_when_started").value_or(settings.play_when_started);
+    settings.auto_play_on_disc_load = root.get_bool("auto_play_on_disc_load").value_or(settings.auto_play_on_disc_load);
+    settings.show_playlist = root.get_bool("show_playlist").value_or(settings.show_playlist);
+    settings.show_cd_cover = root.get_bool("show_cd_cover").value_or(settings.show_cd_cover);
+    settings.borderless_window = root.get_bool("borderless_window").value_or(settings.borderless_window);
 
-    settings.play_when_started = parse_bool_key("play_when_started", settings.play_when_started);
-    settings.auto_play_on_disc_load = parse_bool_key("auto_play_on_disc_load", settings.auto_play_on_disc_load);
-    settings.show_playlist = parse_bool_key("show_playlist", settings.show_playlist);
-    settings.show_cd_cover = parse_bool_key("show_cd_cover", settings.show_cd_cover);
+    if (const auto layout_str = root.get_string("layout_mode")) {
+        if (*layout_str == "horizontal") settings.layout_mode = LayoutMode::Horizontal;
+        else if (*layout_str == "vertical") settings.layout_mode = LayoutMode::Vertical;
+        else if (*layout_str == "dynamic") settings.layout_mode = LayoutMode::Dynamic;
+    }
 
-    auto parse_layout_mode = [&](LayoutMode default_val) {
-        const auto pos = content.find("\"layout_mode\"");
-        if (pos == std::string::npos) {
-            return default_val;
-        }
-        const auto colon = content.find(':', pos);
-        if (colon == std::string::npos) {
-            return default_val;
-        }
-        const auto newline_pos = content.find('\n', colon);
-        const auto line_end = (newline_pos == std::string::npos) ? content.size() : newline_pos;
-        const std::string line = content.substr(colon, line_end - colon);
-        if (line.find("\"horizontal\"") != std::string::npos) {
-            return LayoutMode::Horizontal;
-        }
-        if (line.find("\"vertical\"") != std::string::npos) {
-            return LayoutMode::Vertical;
-        }
-        if (line.find("\"dynamic\"") != std::string::npos) {
-            return LayoutMode::Dynamic;
-        }
-        return default_val;
-    };
-    settings.layout_mode = parse_layout_mode(settings.layout_mode);
+    if (const auto browser_str = root.get_string("file_browser_view")) {
+        if (*browser_str == "icons") settings.file_browser_view = FileBrowserViewMode::Icons;
+        else if (*browser_str == "list") settings.file_browser_view = FileBrowserViewMode::List;
+    }
 
-    auto parse_file_browser_view = [&](FileBrowserViewMode default_val) {
-        const auto pos = content.find("\"file_browser_view\"");
-        if (pos == std::string::npos) {
-            return default_val;
-        }
-        const auto colon = content.find(':', pos);
-        if (colon == std::string::npos) {
-            return default_val;
-        }
-        const auto newline_pos = content.find('\n', colon);
-        const auto line_end = (newline_pos == std::string::npos) ? content.size() : newline_pos;
-        const std::string line = content.substr(colon, line_end - colon);
-        if (line.find("\"icons\"") != std::string::npos) {
-            return FileBrowserViewMode::Icons;
-        }
-        if (line.find("\"list\"") != std::string::npos) {
-            return FileBrowserViewMode::List;
-        }
-        return default_val;
-    };
-    settings.file_browser_view = parse_file_browser_view(settings.file_browser_view);
+    if (const auto library_str = root.get_string("library_view")) {
+        if (*library_str == "covers") settings.library_view = LibraryViewMode::Covers;
+        else if (*library_str == "list") settings.library_view = LibraryViewMode::List;
+    }
 
-    auto parse_library_view = [&](LibraryViewMode default_val) {
-        const auto pos = content.find("\"library_view\"");
-        if (pos == std::string::npos) {
-            return default_val;
-        }
-        const auto colon = content.find(':', pos);
-        if (colon == std::string::npos) {
-            return default_val;
-        }
-        const auto newline_pos = content.find('\n', colon);
-        const auto line_end = (newline_pos == std::string::npos) ? content.size() : newline_pos;
-        const std::string line = content.substr(colon, line_end - colon);
-        if (line.find("\"covers\"") != std::string::npos) {
-            return LibraryViewMode::Covers;
-        }
-        if (line.find("\"list\"") != std::string::npos) {
-            return LibraryViewMode::List;
-        }
-        return default_val;
-    };
-    settings.library_view = parse_library_view(settings.library_view);
+    if (const auto engine_str = root.get_string("ui_engine"); engine_str && !engine_str->empty()) {
+        settings.ui_engine = std::string(*engine_str);
+    }
+
+    if (const auto theme_str = root.get_string("theme"); theme_str && !theme_str->empty()) {
+        settings.theme_id = std::string(*theme_str);
+        settings.theme = (*theme_str == "light") ? AppTheme::Light : AppTheme::Dark;
+    }
+
+    if (const auto font_str = root.get_string("font")) {
+        if (*font_str == "roboto_medium") settings.font = AppFont::RobotoMedium;
+        else if (*font_str == "droid_sans") settings.font = AppFont::DroidSans;
+        else if (*font_str == "cousine") settings.font = AppFont::Cousine;
+        else if (*font_str == "karla") settings.font = AppFont::Karla;
+        else if (*font_str == "pixel_operator") settings.font = AppFont::PixelOperator;
+        else if (*font_str == "default") settings.font = AppFont::Default;
+    }
+
+    if (const auto size_str = root.get_string("font_size")) {
+        if (*size_str == "small") settings.font_size = AppFontSize::Small;
+        else if (*size_str == "medium") settings.font_size = AppFontSize::Medium;
+        else if (*size_str == "large") settings.font_size = AppFontSize::Large;
+        else if (*size_str == "extra_large") settings.font_size = AppFontSize::ExtraLarge;
+        else if (*size_str == "normal") settings.font_size = AppFontSize::Normal;
+    }
+
+    if (const auto scale_num = root.get_number("ui_scale_percent")) {
+        settings.ui_scale_percent = normalize_ui_scale_percent(static_cast<int>(std::llround(*scale_num)));
+    }
+
     return settings;
 }
 
@@ -853,32 +832,112 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
 
     const char* layout_str = "dynamic";
     switch (settings.layout_mode) {
-        case LayoutMode::Dynamic:
-            layout_str = "dynamic";
-            break;
-        case LayoutMode::Horizontal:
-            layout_str = "horizontal";
-            break;
-        case LayoutMode::Vertical:
-            layout_str = "vertical";
-            break;
+        case LayoutMode::Dynamic:    layout_str = "dynamic"; break;
+        case LayoutMode::Horizontal: layout_str = "horizontal"; break;
+        case LayoutMode::Vertical:   layout_str = "vertical"; break;
     }
 
     const char* browser_view_str =
         (settings.file_browser_view == FileBrowserViewMode::Icons) ? "icons" : "list";
     const char* library_view_str =
         (settings.library_view == LibraryViewMode::Covers) ? "covers" : "list";
+    std::string theme_str = settings.theme_id;
+    if (theme_str.empty() || (theme_str == "dark" && settings.theme == AppTheme::Light)) {
+        theme_str = (settings.theme == AppTheme::Light) ? "light" : "dark";
+    }
+    const std::string engine_str = !settings.ui_engine.empty()
+        ? settings.ui_engine
+        : "hifi_rack";
+    const char* font_str = "default";
+    switch (settings.font) {
+        case AppFont::Default:       font_str = "default"; break;
+        case AppFont::RobotoMedium:  font_str = "roboto_medium"; break;
+        case AppFont::DroidSans:     font_str = "droid_sans"; break;
+        case AppFont::Cousine:       font_str = "cousine"; break;
+        case AppFont::Karla:         font_str = "karla"; break;
+        case AppFont::PixelOperator: font_str = "pixel_operator"; break;
+    }
+    const char* font_size_str = "normal";
+    switch (settings.font_size) {
+        case AppFontSize::Small:      font_size_str = "small"; break;
+        case AppFontSize::Normal:     font_size_str = "normal"; break;
+        case AppFontSize::Medium:     font_size_str = "medium"; break;
+        case AppFontSize::Large:      font_size_str = "large"; break;
+        case AppFontSize::ExtraLarge: font_size_str = "extra_large"; break;
+    }
 
-    out << "{\n"
-        << "  \"play_when_started\": " << (settings.play_when_started ? "true" : "false") << ",\n"
-        << "  \"auto_play_on_disc_load\": " << (settings.auto_play_on_disc_load ? "true" : "false") << ",\n"
-        << "  \"layout_mode\": \"" << layout_str << "\",\n"
-        << "  \"show_playlist\": " << (settings.show_playlist ? "true" : "false") << ",\n"
-        << "  \"show_cd_cover\": " << (settings.show_cd_cover ? "true" : "false") << ",\n"
-        << "  \"file_browser_view\": \"" << browser_view_str << "\",\n"
-        << "  \"library_view\": \"" << library_view_str << "\"\n"
-        << "}\n";
+    JsonObjectWriter writer;
+    writer.set_bool("play_when_started", settings.play_when_started);
+    writer.set_bool("auto_play_on_disc_load", settings.auto_play_on_disc_load);
+    writer.set_string("layout_mode", layout_str);
+    writer.set_bool("show_playlist", settings.show_playlist);
+    writer.set_bool("show_cd_cover", settings.show_cd_cover);
+    writer.set_bool("borderless_window", settings.borderless_window);
+    writer.set_string("ui_engine", engine_str);
+    writer.set_string("theme", theme_str);
+    writer.set_string("font", font_str);
+    writer.set_string("font_size", font_size_str);
+    writer.set_int("ui_scale_percent", normalize_ui_scale_percent(settings.ui_scale_percent));
+    writer.set_string("file_browser_view", browser_view_str);
+    writer.set_string("library_view", library_view_str);
+
+    out << writer.to_string();
     return out.good();
+}
+
+std::string to_lower_utf8(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const unsigned char b0 = static_cast<unsigned char>(text[i]);
+        if (b0 < 0x80) {
+            out.push_back(static_cast<char>(lowercase_codepoint(b0)));
+            ++i;
+            continue;
+        }
+        if ((b0 & 0xE0) == 0xC0 && i + 1 < text.size()) {
+            const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
+            if ((b1 & 0xC0) == 0x80) {
+                const std::uint32_t cp =
+                    (static_cast<std::uint32_t>(b0 & 0x1F) << 6) |
+                    static_cast<std::uint32_t>(b1 & 0x3F);
+                append_utf8(out, lowercase_codepoint(cp));
+                i += 2;
+                continue;
+            }
+        } else if ((b0 & 0xF0) == 0xE0 && i + 2 < text.size()) {
+            const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
+            const unsigned char b2 = static_cast<unsigned char>(text[i + 2]);
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+                const std::uint32_t cp =
+                    (static_cast<std::uint32_t>(b0 & 0x0F) << 12) |
+                    (static_cast<std::uint32_t>(b1 & 0x3F) << 6) |
+                    static_cast<std::uint32_t>(b2 & 0x3F);
+                append_utf8(out, lowercase_codepoint(cp));
+                i += 3;
+                continue;
+            }
+        } else if ((b0 & 0xF8) == 0xF0 && i + 3 < text.size()) {
+            const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
+            const unsigned char b2 = static_cast<unsigned char>(text[i + 2]);
+            const unsigned char b3 = static_cast<unsigned char>(text[i + 3]);
+            if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+                const std::uint32_t cp =
+                    (static_cast<std::uint32_t>(b0 & 0x07) << 18) |
+                    (static_cast<std::uint32_t>(b1 & 0x3F) << 12) |
+                    (static_cast<std::uint32_t>(b2 & 0x3F) << 6) |
+                    static_cast<std::uint32_t>(b3 & 0x3F);
+                append_utf8(out, lowercase_codepoint(cp));
+                i += 4;
+                continue;
+            }
+        }
+        out.push_back(text[i]);
+        ++i;
+    }
+    return out;
 }
 
 std::optional<double> parse_seek_time_seconds(std::string_view text) {
@@ -945,49 +1004,13 @@ PersistentUiState load_ui_state(const std::filesystem::path& path) {
 
     std::ostringstream ss;
     ss << in.rdbuf();
-    const std::string content = ss.str();
+    const auto parsed = parse_json(ss.str());
+    if (!parsed.has_value() || !parsed->is_object()) {
+        return state;
+    }
+    const JsonValue& root = *parsed;
 
-    auto parse_bool_key = [&](const std::string& key, bool default_val) {
-        const auto pos = content.find("\"" + key + "\"");
-        if (pos == std::string::npos) {
-            return default_val;
-        }
-        const auto colon = content.find(':', pos);
-        if (colon == std::string::npos) {
-            return default_val;
-        }
-        const auto newline_pos = content.find('\n', colon);
-        const auto end_pos = (newline_pos == std::string::npos) ? content.size() : newline_pos;
-        const std::string slice = content.substr(colon, end_pos - colon);
-        if (slice.find("true") != std::string::npos) {
-            return true;
-        }
-        if (slice.find("false") != std::string::npos) {
-            return false;
-        }
-        return default_val;
-    };
-
-    auto parse_double_key = [&](const std::string& key, double default_val) {
-        const auto pos = content.find("\"" + key + "\"");
-        if (pos == std::string::npos) {
-            return default_val;
-        }
-        const auto colon = content.find(':', pos);
-        if (colon == std::string::npos) {
-            return default_val;
-        }
-        const auto newline_pos = content.find('\n', colon);
-        const auto end_pos = (newline_pos == std::string::npos) ? content.size() : newline_pos;
-        std::string slice = content.substr(colon + 1, end_pos - (colon + 1));
-        try {
-            return std::stod(slice);
-        } catch (...) {
-            return default_val;
-        }
-    };
-
-    const std::string screen_str = parse_json_string_key(content, "last_eject_screen", "cd");
+    const std::string_view screen_str = root.get_string("last_eject_screen").value_or("cd");
     if (screen_str == "image_file") {
         state.last_eject_screen = EjectMenuScreen::ImageFile;
     } else if (screen_str == "library") {
@@ -1002,12 +1025,12 @@ PersistentUiState load_ui_state(const std::filesystem::path& path) {
         state.last_eject_screen = EjectMenuScreen::Cd;
     }
 
-    state.last_visited_dir = parse_json_string_key(content, "last_visited_dir", "");
-    state.last_cd_rom = parse_json_string_key(content, "last_cd_rom", "");
-    state.last_source_path = parse_json_string_key(content, "last_source_path", "");
-    state.last_source_is_device = parse_bool_key("last_source_is_device", false);
-    state.last_track = std::max(1, static_cast<int>(std::llround(parse_double_key("last_track", 1.0))));
-    state.last_position_seconds = std::max(0.0, parse_double_key("last_position_seconds", 0.0));
+    if (const auto s = root.get_string("last_visited_dir")) state.last_visited_dir = std::string(*s);
+    if (const auto s = root.get_string("last_cd_rom")) state.last_cd_rom = std::string(*s);
+    if (const auto s = root.get_string("last_source_path")) state.last_source_path = std::string(*s);
+    state.last_source_is_device = root.get_bool("last_source_is_device").value_or(false);
+    state.last_track = std::max(1, static_cast<int>(std::llround(root.get_number("last_track").value_or(1.0))));
+    state.last_position_seconds = std::max(0.0, root.get_number("last_position_seconds").value_or(0.0));
     return state;
 }
 
@@ -1027,35 +1050,24 @@ bool save_ui_state(const std::filesystem::path& path, const PersistentUiState& s
 
     const char* screen_str = "cd";
     switch (state.last_eject_screen) {
-        case EjectMenuScreen::Cd:
-            screen_str = "cd";
-            break;
-        case EjectMenuScreen::ImageFile:
-            screen_str = "image_file";
-            break;
-        case EjectMenuScreen::Library:
-            screen_str = "library";
-            break;
-        case EjectMenuScreen::DiskInfo:
-            screen_str = "disk_info";
-            break;
-        case EjectMenuScreen::Settings:
-            screen_str = "settings";
-            break;
-        case EjectMenuScreen::About:
-            screen_str = "about";
-            break;
+        case EjectMenuScreen::Cd:        screen_str = "cd"; break;
+        case EjectMenuScreen::ImageFile: screen_str = "image_file"; break;
+        case EjectMenuScreen::Library:   screen_str = "library"; break;
+        case EjectMenuScreen::DiskInfo:  screen_str = "disk_info"; break;
+        case EjectMenuScreen::Settings:  screen_str = "settings"; break;
+        case EjectMenuScreen::About:     screen_str = "about"; break;
     }
 
-    out << "{\n"
-        << "  \"last_eject_screen\": \"" << screen_str << "\",\n"
-        << "  \"last_visited_dir\": \"" << escape_json_string(state.last_visited_dir) << "\",\n"
-        << "  \"last_cd_rom\": \"" << escape_json_string(state.last_cd_rom) << "\",\n"
-        << "  \"last_source_path\": \"" << escape_json_string(state.last_source_path) << "\",\n"
-        << "  \"last_source_is_device\": " << (state.last_source_is_device ? "true" : "false") << ",\n"
-        << "  \"last_track\": " << state.last_track << ",\n"
-        << "  \"last_position_seconds\": " << state.last_position_seconds << "\n"
-        << "}\n";
+    JsonObjectWriter writer;
+    writer.set_string("last_eject_screen", screen_str);
+    writer.set_string("last_visited_dir", state.last_visited_dir);
+    writer.set_string("last_cd_rom", state.last_cd_rom);
+    writer.set_string("last_source_path", state.last_source_path);
+    writer.set_bool("last_source_is_device", state.last_source_is_device);
+    writer.set_int("last_track", state.last_track);
+    writer.set_number("last_position_seconds", state.last_position_seconds);
+
+    out << writer.to_string();
     return out.good();
 }
 

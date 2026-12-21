@@ -61,6 +61,51 @@ enum class LibraryViewMode {
     Covers
 };
 
+enum class AppTheme {
+    Dark,
+    Light
+};
+
+enum class AppFont {
+    Default,
+    RobotoMedium,
+    DroidSans,
+    Cousine,
+    Karla,
+    PixelOperator
+};
+
+enum class AppFontSize {
+    Small,
+    Normal,
+    Medium,
+    Large,
+    ExtraLarge
+};
+
+inline constexpr int kMinUiScalePercent = 80;
+inline constexpr int kMaxUiScalePercent = 120;
+inline constexpr int kDefaultUiScalePercent = 100;
+inline constexpr int kUiScaleStepPercent = 10;
+
+/// Clamps UI scale percent to [80, 120] and snaps to the nearest multiple of 10.
+[[nodiscard]] constexpr int normalize_ui_scale_percent(int percent) noexcept {
+    if (percent <= kMinUiScalePercent) {
+        return kMinUiScalePercent;
+    }
+    if (percent >= kMaxUiScalePercent) {
+        return kMaxUiScalePercent;
+    }
+    const int offset = percent - kMinUiScalePercent;
+    const int rounded_steps = (offset + (kUiScaleStepPercent / 2)) / kUiScaleStepPercent;
+    return kMinUiScalePercent + rounded_steps * kUiScaleStepPercent;
+}
+
+/// Converts a UI scale percent into a normalized floating-point factor (0.8f .. 1.2f).
+[[nodiscard]] constexpr float ui_scale_factor(int percent) noexcept {
+    return static_cast<float>(normalize_ui_scale_percent(percent)) * 0.01f;
+}
+
 struct TrackInfo {
     int number{1};
     int duration_seconds{222};
@@ -80,6 +125,13 @@ struct AppSettings {
     LayoutMode layout_mode{LayoutMode::Dynamic};
     bool show_playlist{true};
     bool show_cd_cover{true};
+    bool borderless_window{false};
+    std::string ui_engine{"hifi_rack"};
+    std::string theme_id{"dark"};
+    AppTheme theme{AppTheme::Dark};
+    AppFont font{AppFont::Default};
+    AppFontSize font_size{AppFontSize::Normal};
+    int ui_scale_percent{kDefaultUiScalePercent};
     FileBrowserViewMode file_browser_view{FileBrowserViewMode::List};
     LibraryViewMode library_view{LibraryViewMode::List};
 };

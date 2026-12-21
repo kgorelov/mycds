@@ -13,6 +13,8 @@
 #include "gui/cd_layout.h"
 #include "gui/cd_playlist_widget.h"
 #include "gui/eject_menu_state.h"
+#include "gui/state/gui_session_state.h"
+#include "gui/theme/theme_registry.h"
 #include "imgui.h"
 #include "source/physical_cd_source.hpp"
 
@@ -152,8 +154,9 @@ TEST_F(CdControlsWidgetTest, RenderCdControlsHeadlessExecution) {
 }
 
 TEST_F(CdControlsWidgetTest, RenderEjectMenuAllScreensHeadlessExecution) {
-    CdDisplayModel model;
-    model.open_eject_menu();
+    GuiSessionState session;
+    const UiTheme theme = MakeDarkTheme();
+    session.model.open_eject_menu();
 
     const EjectMenuScreen screens[] = {
         EjectMenuScreen::Cd,
@@ -165,7 +168,7 @@ TEST_F(CdControlsWidgetTest, RenderEjectMenuAllScreensHeadlessExecution) {
     };
 
     for (EjectMenuScreen screen : screens) {
-        model.set_active_eject_screen(screen);
+        session.model.set_active_eject_screen(screen);
 
         for (const ImVec2& menu_size : {ImVec2(1412.0f, 560.0f), ImVec2(640.0f, 560.0f)}) {
             ImGui::NewFrame();
@@ -173,7 +176,7 @@ TEST_F(CdControlsWidgetTest, RenderEjectMenuAllScreensHeadlessExecution) {
             ImGui::SetNextWindowSize(ImVec2(1460, 600));
             ImGui::Begin("TestWindow", nullptr, ImGuiWindowFlags_NoDecoration);
 
-            RenderEjectMenu(model, menu_size);
+            RenderEjectMenu(session, theme, menu_size);
 
             ImDrawList* draw_list = ImGui::GetWindowDrawList();
             ASSERT_NE(draw_list, nullptr);
@@ -244,21 +247,22 @@ TEST_F(CdControlsWidgetTest, RenderCdDisplayInRecordingAndNormalModes) {
 }
 
 TEST_F(CdControlsWidgetTest, LibraryScreenFocusesSearchAndSupportsUpDownEnter) {
-    CdDisplayModel model;
-    model.open_eject_menu();
-    model.set_active_eject_screen(EjectMenuScreen::Library);
+    GuiSessionState session;
+    const UiTheme theme = MakeDarkTheme();
+    session.model.open_eject_menu();
+    session.model.set_active_eject_screen(EjectMenuScreen::Library);
 
     auto render_frame = [&]() {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImVec2(1460, 600));
         ImGui::Begin("TestWindowLib", nullptr, ImGuiWindowFlags_NoDecoration);
-        RenderEjectMenu(model, ImVec2(1412.0f, 560.0f));
+        RenderEjectMenu(session, theme, ImVec2(1412.0f, 560.0f));
         ImGui::End();
         ImGui::Render();
     };
 
-    // Enable keyboard navigation just like main.cpp does when the eject menu is open
+    // Enable keyboard navigation just like GuiApplication does when the eject menu is open
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
     // Frame 1: entering Library calls SetKeyboardFocusHere()
@@ -269,8 +273,12 @@ TEST_F(CdControlsWidgetTest, LibraryScreenFocusesSearchAndSupportsUpDownEnter) {
     render_frame();
     EXPECT_TRUE(ImGui::GetIO().WantTextInput);
 
-    // Frame 4: press Down arrow to move from index 0 (Dark Side) to index 1 (Abbey Road)
+    // Frame 4: press Down arrow to select index 0 (Dark Side), then Down again to move to index 1 (Abbey Road)
     // Search bar must retain text input focus!
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_DownArrow, true);
+    render_frame();
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_DownArrow, false);
+    render_frame();
     ImGui::GetIO().AddKeyEvent(ImGuiKey_DownArrow, true);
     render_frame();
     ImGui::GetIO().AddKeyEvent(ImGuiKey_DownArrow, false);
@@ -282,21 +290,22 @@ TEST_F(CdControlsWidgetTest, LibraryScreenFocusesSearchAndSupportsUpDownEnter) {
     render_frame();
     ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
 
-    EXPECT_EQ(model.album_title(), "Abbey Road");
-    EXPECT_EQ(model.artist_name(), "The Beatles");
+    EXPECT_EQ(session.model.album_title(), "Abbey Road");
+    EXPECT_EQ(session.model.artist_name(), "The Beatles");
 }
 
 TEST_F(CdControlsWidgetTest, EjectMenuKeyboardShortcutsSwitchScreens) {
-    CdDisplayModel model;
-    model.open_eject_menu();
-    model.set_active_eject_screen(EjectMenuScreen::Cd);
+    GuiSessionState session;
+    const UiTheme theme = MakeDarkTheme();
+    session.model.open_eject_menu();
+    session.model.set_active_eject_screen(EjectMenuScreen::Cd);
 
     auto render_frame = [&]() {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImVec2(1460, 600));
         ImGui::Begin("TestWindowShortcuts", nullptr, ImGuiWindowFlags_NoDecoration);
-        RenderEjectMenu(model, ImVec2(1412.0f, 560.0f));
+        RenderEjectMenu(session, theme, ImVec2(1412.0f, 560.0f));
         ImGui::End();
         ImGui::Render();
     };
@@ -312,40 +321,40 @@ TEST_F(CdControlsWidgetTest, EjectMenuKeyboardShortcutsSwitchScreens) {
     };
 
     render_frame();
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::Cd);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::Cd);
 
     press_ctrl_key(ImGuiKey_DownArrow);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::ImageFile);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::ImageFile);
 
     press_ctrl_key(ImGuiKey_UpArrow);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::Cd);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::Cd);
 
     // Wrap around from Cd to About with Ctrl+Up
     press_ctrl_key(ImGuiKey_UpArrow);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::About);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::About);
 
     // Wrap around from About to Cd with Ctrl+Down
     press_ctrl_key(ImGuiKey_DownArrow);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::Cd);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::Cd);
 
     // Direct jump shortcuts
     press_ctrl_key(ImGuiKey_F);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::ImageFile);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::ImageFile);
 
     press_ctrl_key(ImGuiKey_L);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::Library);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::Library);
 
     press_ctrl_key(ImGuiKey_D);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::DiskInfo);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::DiskInfo);
 
     press_ctrl_key(ImGuiKey_S);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::Settings);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::Settings);
 
     press_ctrl_key(ImGuiKey_A);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::About);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::About);
 
     press_ctrl_key(ImGuiKey_C);
-    EXPECT_EQ(model.active_eject_screen(), EjectMenuScreen::Cd);
+    EXPECT_EQ(session.model.active_eject_screen(), EjectMenuScreen::Cd);
 }
 
 TEST(FileBrowserStateTests, FiltersCueAndTocFilesAndNavigatesDirectories) {
@@ -469,10 +478,12 @@ TEST(CdDriveEnumerationTests, EnumerateDrivesDoesNotThrow) {
 
 TEST(LibraryCatalogStateTests, SearchFilterAndSortWorkDeterministically) {
     LibraryCatalogState lib;
+    EXPECT_FALSE(lib.selected_index().has_value());
     EXPECT_GE(lib.filtered_entries().size(), 5u);
 
     // Search by track title
     lib.set_search_query("Get Lucky");
+    EXPECT_EQ(lib.selected_index(), 0u);
     auto res = lib.filtered_entries();
     ASSERT_EQ(res.size(), 1u);
     EXPECT_EQ(res[0]->album, "Random Access Memories");
@@ -493,11 +504,33 @@ TEST(LibraryCatalogStateTests, SearchFilterAndSortWorkDeterministically) {
 
     // Clear search and filter by genre + sort by recently added
     lib.set_search_query("");
+    EXPECT_FALSE(lib.selected_index().has_value());
     lib.set_genre_filter("Rock");
     lib.set_sort_mode(LibrarySortMode::RecentlyAdded);
     res = lib.filtered_entries();
     ASSERT_EQ(res.size(), 2u);
     EXPECT_GE(res[0]->addedDate, res[1]->addedDate);
+}
+
+TEST(LibraryCatalogStateTests, CyrillicSearchIsCaseInsensitive) {
+    LibraryCatalogState lib;
+
+    lib.set_search_query("морская");
+    auto res = lib.filtered_entries();
+    ASSERT_EQ(res.size(), 1u);
+    EXPECT_EQ(res[0]->album, "Морская");
+
+    lib.set_search_query("МУМИЙ ТРОЛЛЬ");
+    res = lib.filtered_entries();
+    ASSERT_EQ(res.size(), 1u);
+    EXPECT_EQ(res[0]->artist, "Мумий Тролль");
+
+    lib.set_search_query("владивосток");
+    res = lib.filtered_entries();
+    ASSERT_EQ(res.size(), 1u);
+    EXPECT_EQ(res[0]->album, "Морская");
+
+    EXPECT_EQ(to_lower_utf8("ЁЖ и Бобёр"), "ёж и бобёр");
 }
 
 TEST(DiskInfoStateTests, InlayCyclingAndEditorialSources) {
@@ -578,11 +611,37 @@ TEST(CdLayoutTests, MinimumWindowDimensionsCoverMandatoryWidgets) {
     EXPECT_FALSE(plan.show_cover);
 }
 
+TEST(CdLayoutTests, WindowLayoutGeometryMatchesLayoutMode) {
+    const WindowLayoutGeometry horiz = compute_window_layout_geometry(LayoutMode::Horizontal);
+    EXPECT_EQ(horiz.default_width, 1504);
+    EXPECT_EQ(horiz.default_height, 504);
+    EXPECT_EQ(horiz.min_width, 728);
+    EXPECT_EQ(horiz.min_height, 504);
+    EXPECT_EQ(horiz.max_width, LayoutConstants::kUnconstrainedMaxSize);
+    EXPECT_EQ(horiz.max_height, 504);
+
+    const WindowLayoutGeometry vert = compute_window_layout_geometry(LayoutMode::Vertical);
+    EXPECT_EQ(vert.default_width, 728);
+    EXPECT_EQ(vert.default_height, 980);
+    EXPECT_EQ(vert.min_width, 728);
+    EXPECT_EQ(vert.min_height, 504);
+    EXPECT_EQ(vert.max_width, 728);
+    EXPECT_EQ(vert.max_height, LayoutConstants::kUnconstrainedMaxSize);
+
+    const WindowLayoutGeometry dyn = compute_window_layout_geometry(LayoutMode::Dynamic);
+    EXPECT_EQ(dyn.default_width, 1504);
+    EXPECT_EQ(dyn.default_height, 504);
+    EXPECT_EQ(dyn.min_width, 728);
+    EXPECT_EQ(dyn.min_height, 504);
+    EXPECT_EQ(dyn.max_width, 0);
+    EXPECT_EQ(dyn.max_height, 0);
+}
+
 TEST(CdLayoutTests, DynamicLayoutTransitionsAcrossSizes) {
     AppSettings settings;
     settings.layout_mode = LayoutMode::Dynamic;
 
-    // Default wide & short window (1460x532 -> 1412x492 content): Horizontal + playlist, no cover
+    // Default wide & short window (1460x504 -> 1500x492 content): Horizontal + playlist, no cover
     {
         const LayoutPlan plan = compute_layout_plan(0.0f, 0.0f, 1412.0f, 492.0f, settings);
         EXPECT_EQ(plan.resolved_layout, ResolvedLayout::Horizontal);
@@ -653,9 +712,17 @@ TEST(AppSettingsTests, LayoutAndVisibilityPersistence) {
     std::filesystem::remove_all(settings_path.parent_path(), ec);
 
     AppSettings saved;
+    EXPECT_FALSE(saved.borderless_window);
+    EXPECT_EQ(saved.theme, AppTheme::Dark);
+    EXPECT_EQ(saved.font, AppFont::Default);
+    EXPECT_EQ(saved.font_size, AppFontSize::Normal);
     saved.layout_mode = LayoutMode::Vertical;
     saved.show_playlist = false;
     saved.show_cd_cover = true;
+    saved.borderless_window = true;
+    saved.theme = AppTheme::Light;
+    saved.font = AppFont::DroidSans;
+    saved.font_size = AppFontSize::Large;
     saved.file_browser_view = FileBrowserViewMode::Icons;
     saved.library_view = LibraryViewMode::Covers;
     EXPECT_TRUE(save_app_settings(settings_path, saved));
@@ -664,28 +731,95 @@ TEST(AppSettingsTests, LayoutAndVisibilityPersistence) {
     EXPECT_EQ(loaded.layout_mode, LayoutMode::Vertical);
     EXPECT_FALSE(loaded.show_playlist);
     EXPECT_TRUE(loaded.show_cd_cover);
+    EXPECT_TRUE(loaded.borderless_window);
+    EXPECT_EQ(loaded.theme, AppTheme::Light);
+    EXPECT_EQ(loaded.font, AppFont::DroidSans);
+    EXPECT_EQ(loaded.font_size, AppFontSize::Large);
     EXPECT_EQ(loaded.file_browser_view, FileBrowserViewMode::Icons);
     EXPECT_EQ(loaded.library_view, LibraryViewMode::Covers);
 
     std::filesystem::remove_all(settings_path.parent_path(), ec);
 }
 
+TEST(AppSettingsTests, UiScaleNormalizationAndFactor) {
+    EXPECT_EQ(normalize_ui_scale_percent(10), 80);
+    EXPECT_EQ(normalize_ui_scale_percent(50), 80);
+    EXPECT_EQ(normalize_ui_scale_percent(79), 80);
+    EXPECT_EQ(normalize_ui_scale_percent(80), 80);
+    EXPECT_EQ(normalize_ui_scale_percent(84), 80);
+    EXPECT_EQ(normalize_ui_scale_percent(85), 90);
+    EXPECT_EQ(normalize_ui_scale_percent(86), 90);
+    EXPECT_EQ(normalize_ui_scale_percent(100), 100);
+    EXPECT_EQ(normalize_ui_scale_percent(114), 110);
+    EXPECT_EQ(normalize_ui_scale_percent(115), 120);
+    EXPECT_EQ(normalize_ui_scale_percent(120), 120);
+    EXPECT_EQ(normalize_ui_scale_percent(200), 120);
+
+    EXPECT_FLOAT_EQ(ui_scale_factor(50), 0.8f);
+    EXPECT_FLOAT_EQ(ui_scale_factor(80), 0.8f);
+    EXPECT_FLOAT_EQ(ui_scale_factor(100), 1.0f);
+    EXPECT_FLOAT_EQ(ui_scale_factor(120), 1.2f);
+    EXPECT_FLOAT_EQ(ui_scale_factor(10), 0.8f);
+    EXPECT_FLOAT_EQ(ui_scale_factor(200), 1.2f);
+}
+
+TEST(AppSettingsTests, UiScalePersistenceDefaultsAndNormalization) {
+    const std::filesystem::path settings_path =
+        std::filesystem::temp_directory_path() / "mycds_scale_settings_test" / "settings.json";
+    std::error_code ec;
+    std::filesystem::remove_all(settings_path.parent_path(), ec);
+
+    // 1. Default is 100%
+    AppSettings saved;
+    EXPECT_EQ(saved.ui_scale_percent, 100);
+
+    // 2. Round-trip valid scale
+    saved.ui_scale_percent = 80;
+    EXPECT_TRUE(save_app_settings(settings_path, saved));
+    EXPECT_EQ(load_app_settings(settings_path).ui_scale_percent, 80);
+
+    // 3. Out-of-range and unaligned values normalize on save and load
+    saved.ui_scale_percent = 200;
+    EXPECT_TRUE(save_app_settings(settings_path, saved));
+    EXPECT_EQ(load_app_settings(settings_path).ui_scale_percent, 120);
+
+    saved.ui_scale_percent = 10;
+    EXPECT_TRUE(save_app_settings(settings_path, saved));
+    EXPECT_EQ(load_app_settings(settings_path).ui_scale_percent, 80);
+
+    {
+        std::ofstream out(settings_path, std::ios::trunc);
+        out << "{\n  \"ui_scale_percent\": 86\n}\n";
+    }
+    EXPECT_EQ(load_app_settings(settings_path).ui_scale_percent, 90);
+
+    // 4. Missing key defaults to 100%
+    {
+        std::ofstream out(settings_path, std::ios::trunc);
+        out << "{\n  \"theme\": \"dark\"\n}\n";
+    }
+    EXPECT_EQ(load_app_settings(settings_path).ui_scale_percent, 100);
+
+    std::filesystem::remove_all(settings_path.parent_path(), ec);
+}
+
 TEST_F(CdControlsWidgetTest, RenderImageFileScreenBothViewModesHeadless) {
-    CdDisplayModel model;
-    model.open_eject_menu();
-    model.set_active_eject_screen(EjectMenuScreen::ImageFile);
+    GuiSessionState session;
+    const UiTheme theme = MakeDarkTheme();
+    session.model.open_eject_menu();
+    session.model.set_active_eject_screen(EjectMenuScreen::ImageFile);
 
     for (FileBrowserViewMode mode : {FileBrowserViewMode::List, FileBrowserViewMode::Icons}) {
-        AppSettings settings = model.app_settings();
+        AppSettings settings = session.model.app_settings();
         settings.file_browser_view = mode;
-        model.set_app_settings(settings);
+        session.model.set_app_settings(settings);
 
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImVec2(1460, 600));
         ImGui::Begin("TestWindow", nullptr, ImGuiWindowFlags_NoDecoration);
 
-        RenderEjectMenu(model, ImVec2(1412.0f, 560.0f));
+        RenderEjectMenu(session, theme, ImVec2(1412.0f, 560.0f));
 
         ImDrawList* draw_list = ImGui::GetWindowDrawList();
         ASSERT_NE(draw_list, nullptr);
@@ -698,14 +832,15 @@ TEST_F(CdControlsWidgetTest, RenderImageFileScreenBothViewModesHeadless) {
 }
 
 TEST_F(CdControlsWidgetTest, RenderLibraryScreenBothViewModesHeadless) {
-    CdDisplayModel model;
-    model.open_eject_menu();
-    model.set_active_eject_screen(EjectMenuScreen::Library);
+    GuiSessionState session;
+    const UiTheme theme = MakeDarkTheme();
+    session.model.open_eject_menu();
+    session.model.set_active_eject_screen(EjectMenuScreen::Library);
 
     for (LibraryViewMode mode : {LibraryViewMode::List, LibraryViewMode::Covers}) {
-        AppSettings settings = model.app_settings();
+        AppSettings settings = session.model.app_settings();
         settings.library_view = mode;
-        model.set_app_settings(settings);
+        session.model.set_app_settings(settings);
 
         for (const ImVec2& menu_size : {ImVec2(1412.0f, 560.0f), ImVec2(640.0f, 560.0f)}) {
             ImGui::NewFrame();
@@ -713,7 +848,7 @@ TEST_F(CdControlsWidgetTest, RenderLibraryScreenBothViewModesHeadless) {
             ImGui::SetNextWindowSize(ImVec2(1460, 600));
             ImGui::Begin("TestWindowLibView", nullptr, ImGuiWindowFlags_NoDecoration);
 
-            RenderEjectMenu(model, menu_size);
+            RenderEjectMenu(session, theme, menu_size);
 
             ImDrawList* draw_list = ImGui::GetWindowDrawList();
             ASSERT_NE(draw_list, nullptr);
