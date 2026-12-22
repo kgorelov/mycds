@@ -7,6 +7,9 @@
 #include <vector>
 
 #include "cd_display_model.h"
+#include "library/library.hpp"
+#include "library/library_metadata_cache.hpp"
+#include "library/library_types.hpp"
 
 namespace mycds::gui {
 
@@ -63,17 +66,40 @@ private:
 };
 
 // -----------------------------------------------------------------------------
-// Library Mock Catalog State
+// Library Catalog State (backed by ILibrary / LibraryMetadataCache)
 // -----------------------------------------------------------------------------
 
+struct InlayImageSlot {
+    std::string label{};
+    std::string subtitle{};
+    mycds::library::ArtworkRole role{mycds::library::ArtworkRole::FrontCover};
+    std::uint32_t index{0};
+};
+
+struct EditorialSource {
+    std::string sourceName{};
+    std::string text{};
+};
+
 struct LibraryEntry {
+    std::string discUid{};
+    std::string libraryId{};
+    mycds::library::DiscKind kind{mycds::library::DiscKind::MetadataOnly};
     std::string artist{};
     std::string album{};
     int year{0};
+    std::optional<int> releaseYear{};
     std::string genre{};
     std::string addedDate{}; // ISO YYYY-MM-DD
+    bool hasFrontCover{false};
     std::vector<TrackInfo> tracks{};
+    std::vector<InlayImageSlot> inlaySlots{};
+    std::vector<EditorialSource> editorialSources{};
 };
+
+[[nodiscard]] LibraryEntry library_entry_from_disc_record(
+    const mycds::library::DiscRecord& record,
+    std::string_view library_id = {});
 
 enum class LibrarySortMode {
     Relevance,
@@ -82,11 +108,25 @@ enum class LibrarySortMode {
     RecentlyAdded
 };
 
-/// Search, filter, and sort state for the mock CD Library screen.
+/// Search, filter, and sort state for the CD Library screen, backed by ILibrary snapshots.
 class LibraryCatalogState {
 public:
     LibraryCatalogState();
     explicit LibraryCatalogState(std::vector<LibraryEntry> entries);
+
+    /// Populates catalog entries from an ILibrary (optionally using LibraryMetadataCache
+    /// for incremental revision sync).
+    void load_from_library(
+        const mycds::library::ILibrary& library,
+        mycds::library::LibraryMetadataCache* cache = nullptr);
+
+    /// Populates catalog entries from a previously loaded cache snapshot.
+    void load_from_snapshot(const mycds::library::LibraryCacheSnapshot& snapshot);
+
+    [[nodiscard]] const std::vector<LibraryEntry>& entries() const noexcept;
+    [[nodiscard]] const LibraryEntry* find_by_disc_uid(std::string_view disc_uid) const noexcept;
+    [[nodiscard]] const LibraryEntry* find_by_album(std::string_view artist,
+                                                    std::string_view album) const;
 
     void set_search_query(const std::string& query);
     [[nodiscard]] const std::string& search_query() const;
@@ -104,8 +144,17 @@ public:
     void clear_selection();
     [[nodiscard]] std::optional<std::size_t> selected_index() const;
 
+    [[nodiscard]] const std::string& library_id() const noexcept;
+    [[nodiscard]] const std::string& library_name() const noexcept;
+    [[nodiscard]] bool library_online() const noexcept;
+    [[nodiscard]] std::uint64_t catalog_revision() const noexcept;
+
 private:
     std::vector<LibraryEntry> entries_{};
+    std::string library_id_{};
+    std::string library_name_{};
+    bool library_online_{true};
+    std::uint64_t catalog_revision_{0};
     std::string search_query_{};
     std::string genre_filter_{};
     LibrarySortMode sort_mode_{LibrarySortMode::Relevance};
@@ -116,20 +165,15 @@ private:
 // Disk Info & Inlay Gallery State
 // -----------------------------------------------------------------------------
 
-struct InlayImageSlot {
-    std::string label{};
-    std::string subtitle{};
-};
-
-struct EditorialSource {
-    std::string sourceName{};
-    std::string text{};
-};
-
 /// Holds cover/inlay slot selection and editorial source tabs for Disk Info.
 class DiskInfoState {
 public:
     DiskInfoState();
+
+    /// Synchronizes inlay artwork slots, release year, and editorial articles
+    /// from the currently active library entry (resetting inlay index only when
+    /// switching to a different disc).
+    void sync_from_entry(const LibraryEntry* entry);
 
     void next_inlay();
     void prev_inlay();
@@ -148,6 +192,11 @@ private:
     std::vector<InlayImageSlot> inlay_slots_{};
     std::size_t active_inlay_index_{0};
     std::size_t active_source_index_{0};
+    std::string synced_disc_uid_{};
+    std::string synced_artist_{};
+    std::string synced_album_{};
+    std::optional<int> synced_release_year_{};
+    std::vector<EditorialSource> synced_editorial_sources_{};
 };
 
 // -----------------------------------------------------------------------------

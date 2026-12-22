@@ -1,11 +1,14 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "gui/cd_display_model.h"
 #include "gui/eject_menu_state.h"
+#include "library/library.hpp"
+#include "library/library_metadata_cache.hpp"
 #include "source/physical_cd_source.hpp"
 
 namespace mycds::gui {
@@ -56,7 +59,9 @@ struct ImageBrowserViewState {
 };
 
 struct LibraryScreenViewState {
+    std::shared_ptr<mycds::library::ILibrary> active_library{};
     LibraryCatalogState catalog{};
+    std::string active_disc_uid{};
     char search_buf[128]{};
 };
 
@@ -96,6 +101,10 @@ struct GuiSessionState {
     void load_persistent_state();
     void save_persistent_state() const;
     void persist_playback_position();
+    void set_active_library(
+        std::shared_ptr<mycds::library::ILibrary> library,
+        mycds::library::LibraryMetadataCache* cache = nullptr);
+    void sync_active_library(mycds::library::LibraryMetadataCache* cache = nullptr);
 };
 
 } // namespace mycds::gui

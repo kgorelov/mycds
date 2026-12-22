@@ -19,6 +19,8 @@ void RenderLibraryScreen(GuiSessionState& session, bool just_entered, const UiTh
     auto load_library_entry = [&](const LibraryEntry& entry) {
         model.load_disc(entry.artist, entry.album, entry.tracks);
         model.set_has_cddb_data(true);
+        state.active_disc_uid = entry.discUid;
+        session.disk_info_screen.info.sync_from_entry(&entry);
     };
 
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);

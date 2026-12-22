@@ -273,7 +273,8 @@ TEST_F(CdControlsWidgetTest, LibraryScreenFocusesSearchAndSupportsUpDownEnter) {
     render_frame();
     EXPECT_TRUE(ImGui::GetIO().WantTextInput);
 
-    // Frame 4: press Down arrow to select index 0 (Dark Side), then Down again to move to index 1 (Abbey Road)
+    // Frame 4: press Down arrow to select index 0 (Daft Punk - Random Access Memories),
+    // then Down again to move to index 1 (Fleetwood Mac - Rumours).
     // Search bar must retain text input focus!
     ImGui::GetIO().AddKeyEvent(ImGuiKey_DownArrow, true);
     render_frame();
@@ -290,8 +291,8 @@ TEST_F(CdControlsWidgetTest, LibraryScreenFocusesSearchAndSupportsUpDownEnter) {
     render_frame();
     ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
 
-    EXPECT_EQ(session.model.album_title(), "Abbey Road");
-    EXPECT_EQ(session.model.artist_name(), "The Beatles");
+    EXPECT_EQ(session.model.album_title(), "Rumours");
+    EXPECT_EQ(session.model.artist_name(), "Fleetwood Mac");
 }
 
 TEST_F(CdControlsWidgetTest, EjectMenuKeyboardShortcutsSwitchScreens) {
@@ -549,6 +550,15 @@ TEST(DiskInfoStateTests, InlayCyclingAndEditorialSources) {
 
     const auto sources = info.editorial_sources_for_album("Pink Floyd", "The Dark Side of the Moon");
     EXPECT_GE(sources.size(), 2u);
+
+    LibraryCatalogState catalog;
+    const LibraryEntry* dsotm = catalog.find_by_album("Pink Floyd", "The Dark Side of the Moon");
+    ASSERT_NE(dsotm, nullptr);
+    info.sync_from_entry(dsotm);
+    EXPECT_EQ(info.release_year_for_album("Pink Floyd", "The Dark Side of the Moon"), 1973);
+    const auto synced_sources = info.editorial_sources_for_album("Pink Floyd", "The Dark Side of the Moon");
+    ASSERT_EQ(synced_sources.size(), 3u);
+    EXPECT_NE(synced_sources[0].text.find("1 March 1973"), std::string::npos);
 }
 
 TEST(AppSettingsTests, PersistenceAndAutoPlayOnDiscLoad) {

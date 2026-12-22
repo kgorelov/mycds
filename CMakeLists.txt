@@ -100,6 +100,7 @@ add_library(mycds_core STATIC
     src/library/disc_identity.cpp
     src/library/library_json.cpp
     src/library/library_metadata_cache.cpp
+    src/library/mock_library.cpp
     src/metadata/cddb_disc_id.cpp
     src/metadata/cddb_provider.cpp
     src/metadata/metadata_matcher.cpp
@@ -239,6 +240,20 @@ if(GTest_FOUND)
         GTest::gtest_main
     )
     add_test(NAME library_phase1_tests COMMAND library_phase1_tests)
+
+    add_executable(library_phase2_tests
+        tests/library_phase2_tests.cpp
+    )
+    target_compile_options(library_phase2_tests PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+    )
+    target_link_libraries(library_phase2_tests PRIVATE
+        mycds_core
+        GTest::gtest_main
+    )
+    add_test(NAME library_phase2_tests COMMAND library_phase2_tests)
 
     add_executable(address_conversion_tests
         tests/address_conversion_tests.cpp

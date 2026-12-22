@@ -16,6 +16,22 @@ void RenderDiskInfoScreen(GuiSessionState& session, const UiTheme& theme) {
     auto& info_state = state.info;
     auto& model = session.model;
 
+    const LibraryEntry* matched_entry = nullptr;
+    if (!session.library_screen.active_disc_uid.empty()) {
+        matched_entry = session.library_screen.catalog.find_by_disc_uid(
+            session.library_screen.active_disc_uid);
+        if (matched_entry != nullptr &&
+            (to_lower_utf8(matched_entry->artist) != to_lower_utf8(model.artist_name()) ||
+             to_lower_utf8(matched_entry->album) != to_lower_utf8(model.album_title()))) {
+            matched_entry = nullptr;
+        }
+    }
+    if (matched_entry == nullptr) {
+        matched_entry = session.library_screen.catalog.find_by_album(
+            model.artist_name(), model.album_title());
+    }
+    info_state.sync_from_entry(matched_entry);
+
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
     const float avail_w = ImGui::GetContentRegionAvail().x;
     const float avail_h = ImGui::GetContentRegionAvail().y;

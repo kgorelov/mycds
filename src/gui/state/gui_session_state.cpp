@@ -1,15 +1,39 @@
 #include "gui/state/gui_session_state.h"
 
+#include "library/mock_library.hpp"
+
 #include <algorithm>
 #include <utility>
 
 namespace mycds::gui {
 
 GuiSessionState::GuiSessionState()
-    : model() {}
+    : model() {
+    set_active_library(mycds::library::create_default_mock_library(), nullptr);
+}
 
 GuiSessionState::GuiSessionState(mycds::PlaybackControllerConfig controller_config)
-    : model(std::move(controller_config)) {}
+    : model(std::move(controller_config)) {
+    set_active_library(mycds::library::create_default_mock_library(), nullptr);
+}
+
+void GuiSessionState::set_active_library(
+    std::shared_ptr<mycds::library::ILibrary> library,
+    mycds::library::LibraryMetadataCache* cache) {
+    library_screen.active_library = std::move(library);
+    sync_active_library(cache);
+}
+
+void GuiSessionState::sync_active_library(mycds::library::LibraryMetadataCache* cache) {
+    if (!library_screen.active_library) {
+        return;
+    }
+    library_screen.catalog.load_from_library(*library_screen.active_library, cache);
+    const LibraryEntry* active = library_screen.active_disc_uid.empty()
+        ? library_screen.catalog.find_by_album(model.artist_name(), model.album_title())
+        : library_screen.catalog.find_by_disc_uid(library_screen.active_disc_uid);
+    disk_info_screen.info.sync_from_entry(active);
+}
 
 void GuiSessionState::load_persistent_state() {
     persistent = load_ui_state(default_ui_state_path());

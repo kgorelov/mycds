@@ -11,6 +11,7 @@
 #include <system_error>
 
 #include "gui/state/json_kv.h"
+#include "library/mock_library.hpp"
 
 namespace mycds::gui {
 
@@ -317,129 +318,29 @@ void FileBrowserState::clear_error_message() {
 
 namespace {
 
-std::vector<LibraryEntry> create_mock_library_entries() {
+std::vector<InlayImageSlot> default_inlay_slots() {
     return {
-        {
-            "Pink Floyd",
-            "The Dark Side of the Moon",
-            1973,
-            "Progressive Rock",
-            "2026-10-12",
-            {
-                {1, 222, "Speak to Me / Breathe"},
-                {2, 255, "On the Run"},
-                {3, 178, "Time"},
-                {4, 321, "The Great Gig in the Sky"},
-                {5, 192, "Money"},
-                {6, 288, "Us and Them"},
-                {7, 364, "Any Colour You Like"},
-                {8, 213, "Brain Damage"},
-                {9, 260, "Eclipse"}
-            }
-        },
-        {
-            "The Beatles",
-            "Abbey Road",
-            1969,
-            "Rock",
-            "2026-11-01",
-            {
-                {1, 260, "Come Together"},
-                {2, 182, "Something"},
-                {3, 207, "Maxwell's Silver Hammer"},
-                {4, 196, "Oh! Darling"},
-                {5, 171, "Octopus's Garden"},
-                {6, 467, "I Want You (She's So Heavy)"},
-                {7, 185, "Here Comes the Sun"},
-                {8, 165, "Because"},
-                {9, 243, "You Never Give Me Your Money"}
-            }
-        },
-        {
-            "Miles Davis",
-            "Kind of Blue",
-            1959,
-            "Jazz",
-            "2026-10-25",
-            {
-                {1, 562, "So What"},
-                {2, 584, "Freddie Freeloader"},
-                {3, 592, "Blue in Green"},
-                {4, 693, "All Blues"},
-                {5, 565, "Flamenco Sketches"}
-            }
-        },
-        {
-            "Daft Punk",
-            "Random Access Memories",
-            2013,
-            "Electronic",
-            "2026-11-10",
-            {
-                {1, 274, "Give Life Back to Music"},
-                {2, 321, "The Game of Love"},
-                {3, 544, "Giorgio by Moroder"},
-                {4, 228, "Within"},
-                {5, 335, "Instant Crush"},
-                {6, 353, "Lose Yourself to Dance"},
-                {7, 405, "Touch"},
-                {8, 368, "Get Lucky"}
-            }
-        },
-        {
-            "Pink Floyd",
-            "Wish You Were Here",
-            1975,
-            "Progressive Rock",
-            "2026-09-18",
-            {
-                {1, 810, "Shine On You Crazy Diamond (Parts I-V)"},
-                {2, 452, "Welcome to the Machine"},
-                {3, 308, "Have a Cigar"},
-                {4, 340, "Wish You Were Here"},
-                {5, 748, "Shine On You Crazy Diamond (Parts VI-IX)"}
-            }
-        },
-        {
-            "Fleetwood Mac",
-            "Rumours",
-            1977,
-            "Rock",
-            "2026-11-14",
-            {
-                {1, 165, "Second Hand News"},
-                {2, 257, "Dreams"},
-                {3, 134, "Never Going Back Again"},
-                {4, 208, "Don't Stop"},
-                {5, 223, "Go Your Own Way"},
-                {6, 200, "Songbird"},
-                {7, 270, "The Chain"}
-            }
-        },
-        {
-            "Мумий Тролль",
-            "Морская",
-            1997,
-            "Russian Rock",
-            "2026-12-19",
-            {
-                {1, 157, "Вдруг ушли поезда"},
-                {2, 139, "Девочка"},
-                {3, 159, "Владивосток 2000"},
-                {4, 140, "Утекай"},
-                {5, 177, "Кот кота"},
-                {6, 226, "Морская болезнь"},
-                {7, 231, "Новая луна апреля"},
-                {8, 183, "Роза Люксембург"},
-                {9, 179, "Забавы"},
-                {10, 191, "Скорость"},
-                {11, 238, "Инопланетный гость"},
-                {12, 173, "Странные игры"},
-                {13, 231, "Сиамские сердца"},
-                {14, 142, "Время года"}
-            }
-        }
+        {"Front Cover", "Primary Jewel Case Booklet Front", mycds::library::ArtworkRole::FrontCover, 0},
+        {"Back Inlay", "Tray Card & Tracklist Artwork", mycds::library::ArtworkRole::BackInlay, 0},
+        {"Booklet Spread", "Inside Liner Notes & Credits", mycds::library::ArtworkRole::Booklet, 0},
+        {"CD Disc Art", "Compact Disc Silkscreen Label", mycds::library::ArtworkRole::DiscArt, 0}
     };
+}
+
+std::string find_track_title(const std::vector<mycds::TrackMetadata>& meta, int track_number) {
+    for (const auto& tm : meta) {
+        if (tm.trackNumber == track_number) {
+            return tm.title;
+        }
+    }
+    return {};
+}
+
+std::string iso_date_prefix(std::string_view iso) {
+    if (iso.size() >= 10) {
+        return std::string(iso.substr(0, 10));
+    }
+    return std::string(iso);
 }
 
 int compute_relevance_score(const LibraryEntry& entry, const std::string& query_lower) {
@@ -472,11 +373,167 @@ int compute_relevance_score(const LibraryEntry& entry, const std::string& query_
 
 } // namespace
 
-LibraryCatalogState::LibraryCatalogState()
-    : entries_(create_mock_library_entries()) {}
+LibraryEntry library_entry_from_disc_record(
+    const mycds::library::DiscRecord& record,
+    std::string_view library_id) {
+    LibraryEntry entry{};
+    entry.discUid = record.discUid;
+    entry.libraryId = std::string(library_id);
+    entry.kind = record.kind;
+    entry.artist = record.discMetadata.performer;
+    entry.album = record.discMetadata.title;
+    entry.releaseYear = record.discMetadata.releaseYear;
+    entry.year = record.discMetadata.releaseYear.value_or(0);
+    entry.genre = record.discMetadata.genre;
+    entry.addedDate = iso_date_prefix(record.addedAtIso);
+
+    entry.tracks.reserve(record.tracks.size());
+    for (const auto& trk : record.tracks) {
+        const std::int64_t sectors =
+            (trk.endLba > trk.index01Lba) ? (trk.endLba - trk.index01Lba) : 0;
+        const int duration_sec = static_cast<int>(
+            sectors / static_cast<std::int64_t>(mycds::AudioFormat::kSectorsPerSecond));
+        entry.tracks.push_back(TrackInfo{
+            .number = trk.number,
+            .duration_seconds = duration_sec,
+            .title = find_track_title(record.trackMetadata, trk.number),
+        });
+    }
+
+    entry.inlaySlots.reserve(record.artworks.size());
+    for (const auto& art : record.artworks) {
+        if (art.role == mycds::library::ArtworkRole::FrontCover) {
+            entry.hasFrontCover = true;
+        }
+        entry.inlaySlots.push_back(InlayImageSlot{
+            .label = art.label,
+            .subtitle = art.subtitle,
+            .role = art.role,
+            .index = art.index,
+        });
+    }
+
+    entry.editorialSources.reserve(record.editorialArticles.size());
+    for (const auto& ed : record.editorialArticles) {
+        entry.editorialSources.push_back(EditorialSource{
+            .sourceName = ed.sourceName,
+            .text = ed.text,
+        });
+    }
+
+    return entry;
+}
+
+LibraryCatalogState::LibraryCatalogState() {
+    const auto mock_lib = mycds::library::create_default_mock_library();
+    load_from_library(*mock_lib, nullptr);
+}
 
 LibraryCatalogState::LibraryCatalogState(std::vector<LibraryEntry> entries)
     : entries_(std::move(entries)) {}
+
+void LibraryCatalogState::load_from_library(
+    const mycds::library::ILibrary& library,
+    mycds::library::LibraryMetadataCache* cache) {
+    if (cache != nullptr) {
+        const auto sync_res = cache->syncFromLibrary(library);
+        load_from_snapshot(sync_res.snapshot);
+        return;
+    }
+
+    const auto info = library.getLibraryInfo();
+    const auto [rev, revisions] = library.listDiscRevisions();
+    std::vector<std::string> uids;
+    uids.reserve(revisions.size());
+    for (const auto& r : revisions) {
+        uids.push_back(r.discUid);
+    }
+
+    mycds::library::LibraryCacheSnapshot snapshot{};
+    snapshot.libraryInfo = info;
+    snapshot.catalogRevision = rev;
+    if (!uids.empty()) {
+        snapshot.discs = library.readDiscMetaBatch(uids);
+    }
+    load_from_snapshot(snapshot);
+}
+
+void LibraryCatalogState::load_from_snapshot(const mycds::library::LibraryCacheSnapshot& snapshot) {
+    library_id_ = snapshot.libraryInfo.libraryId;
+    library_name_ = snapshot.libraryInfo.displayName;
+    library_online_ = snapshot.libraryInfo.online;
+    catalog_revision_ = snapshot.catalogRevision;
+
+    entries_.clear();
+    entries_.reserve(snapshot.discs.size());
+    for (const auto& disc : snapshot.discs) {
+        entries_.push_back(library_entry_from_disc_record(disc, library_id_));
+    }
+
+    // Keep ordering deterministic by artist then album when loading from map-backed libraries.
+    std::stable_sort(entries_.begin(), entries_.end(),
+                     [](const LibraryEntry& a, const LibraryEntry& b) {
+                         const std::string aa = to_lower_ascii(a.artist);
+                         const std::string ba = to_lower_ascii(b.artist);
+                         if (aa != ba) return aa < ba;
+                         return to_lower_ascii(a.album) < to_lower_ascii(b.album);
+                     });
+
+    if (selected_index_.has_value() && *selected_index_ >= entries_.size()) {
+        selected_index_.reset();
+    }
+}
+
+const std::vector<LibraryEntry>& LibraryCatalogState::entries() const noexcept {
+    return entries_;
+}
+
+const LibraryEntry* LibraryCatalogState::find_by_disc_uid(std::string_view disc_uid) const noexcept {
+    for (const auto& entry : entries_) {
+        if (entry.discUid == disc_uid) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+const LibraryEntry* LibraryCatalogState::find_by_album(std::string_view artist,
+                                                       std::string_view album) const {
+    const std::string artist_l = to_lower_ascii(artist);
+    const std::string album_l = to_lower_ascii(album);
+
+    for (const auto& entry : entries_) {
+        if (to_lower_ascii(entry.album) == album_l &&
+            (artist_l.empty() || to_lower_ascii(entry.artist) == artist_l)) {
+            return &entry;
+        }
+    }
+    for (const auto& entry : entries_) {
+        if (to_lower_ascii(entry.album) == album_l ||
+            (!album_l.empty() &&
+             album_l.find(to_lower_ascii(entry.album)) != std::string::npos &&
+             artist_l.find(to_lower_ascii(entry.artist)) != std::string::npos)) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+const std::string& LibraryCatalogState::library_id() const noexcept {
+    return library_id_;
+}
+
+const std::string& LibraryCatalogState::library_name() const noexcept {
+    return library_name_;
+}
+
+bool LibraryCatalogState::library_online() const noexcept {
+    return library_online_;
+}
+
+std::uint64_t LibraryCatalogState::catalog_revision() const noexcept {
+    return catalog_revision_;
+}
 
 void LibraryCatalogState::set_search_query(const std::string& query) {
     search_query_ = query;
@@ -603,12 +660,40 @@ std::optional<std::size_t> LibraryCatalogState::selected_index() const {
 // -----------------------------------------------------------------------------
 
 DiskInfoState::DiskInfoState()
-    : inlay_slots_{
-          {"Front Cover", "Primary Jewel Case Booklet Front"},
-          {"Back Inlay", "Tray Card & Tracklist Artwork"},
-          {"Booklet Spread", "Inside Liner Notes & Credits"},
-          {"CD Disc Art", "Compact Disc Silkscreen Label"}
-      } {}
+    : inlay_slots_(default_inlay_slots()) {}
+
+void DiskInfoState::sync_from_entry(const LibraryEntry* entry) {
+    if (entry == nullptr) {
+        if (!synced_disc_uid_.empty() || !synced_album_.empty()) {
+            synced_disc_uid_.clear();
+            synced_artist_.clear();
+            synced_album_.clear();
+            synced_release_year_.reset();
+            synced_editorial_sources_.clear();
+            inlay_slots_ = default_inlay_slots();
+            active_inlay_index_ = 0;
+        }
+        return;
+    }
+
+    const bool disc_changed =
+        (synced_disc_uid_ != entry->discUid) ||
+        (synced_artist_ != entry->artist) ||
+        (synced_album_ != entry->album);
+
+    synced_disc_uid_ = entry->discUid;
+    synced_artist_ = entry->artist;
+    synced_album_ = entry->album;
+    synced_release_year_ = entry->releaseYear.has_value()
+        ? entry->releaseYear
+        : (entry->year > 0 ? std::optional<int>(entry->year) : std::nullopt);
+    synced_editorial_sources_ = entry->editorialSources;
+    inlay_slots_ = entry->inlaySlots.empty() ? default_inlay_slots() : entry->inlaySlots;
+
+    if (disc_changed || active_inlay_index_ >= inlay_slots_.size()) {
+        active_inlay_index_ = 0;
+    }
+}
 
 void DiskInfoState::next_inlay() {
     if (!inlay_slots_.empty()) {
@@ -640,66 +725,20 @@ std::size_t DiskInfoState::active_source_index() const {
 
 std::optional<int> DiskInfoState::release_year_for_album(const std::string& artist,
                                                          const std::string& album) const {
-    const std::string artist_l = to_lower_ascii(artist);
-    const std::string album_l = to_lower_ascii(album);
-
-    for (const auto& entry : create_mock_library_entries()) {
-        if (to_lower_ascii(entry.album) == album_l ||
-            (album_l.find(to_lower_ascii(entry.album)) != std::string::npos &&
-             artist_l.find(to_lower_ascii(entry.artist)) != std::string::npos)) {
-            return entry.year;
-        }
+    if (!synced_album_.empty() &&
+        to_lower_ascii(synced_album_) == to_lower_ascii(album) &&
+        (artist.empty() || to_lower_ascii(synced_artist_) == to_lower_ascii(artist))) {
+        return synced_release_year_;
     }
     return std::nullopt;
 }
 
 std::vector<EditorialSource> DiskInfoState::editorial_sources_for_album(const std::string& artist,
                                                                         const std::string& album) const {
-    const std::string album_l = to_lower_ascii(album);
-    if (album_l.find("dark side of the moon") != std::string::npos) {
-        return {
-            {
-                "Wikipedia",
-                "The Dark Side of the Moon is the eighth studio album by the English rock band Pink Floyd, "
-                "released on 1 March 1973 by Harvest Records. Developed during live performances before recording "
-                "began, it was conceived as a concept album focusing on the pressures faced by the band and "
-                "modern life, featuring multitrack tape loops, analog synthesizers, and seamless transitions."
-            },
-            {
-                "Music Magazines",
-                "Rolling Stone & Classic Rock Retrospective:\n\n"
-                "Engineered by Alan Parsons at Abbey Road Studios, the album set a benchmark for studio "
-                "production and hi-fi demonstration discs. Its continuous suite structure rewards uninterrupted "
-                "CD playback from 'Speak to Me' through the final heartbeat of 'Eclipse'."
-            },
-            {
-                "Liner Notes",
-                "Recorded at Abbey Road Studios, London between June 1972 and January 1973.\n"
-                "Produced by Pink Floyd. Engineered by Alan Parsons.\n"
-                "Sleeve design by Hipgnosis and George Hardie."
-            }
-        };
-    }
-
-    if (album_l.find("abbey road") != std::string::npos) {
-        return {
-            {
-                "Wikipedia",
-                "Abbey Road is the eleventh studio album by the English rock band the Beatles, released on "
-                "26 September 1969. It was the last album the band recorded together, notable for its "
-                "symphonic Side Two medley and George Martin's orchestral arrangements."
-            },
-            {
-                "Music Magazines",
-                "Mojo / Sound On Sound Feature:\n\n"
-                "Recorded on a solid-state EMI TG12345 console, Abbey Road marked a dramatic shift toward "
-                "richer, warmer stereo imaging and prominent Moog synthesizer textures."
-            },
-            {
-                "Liner Notes",
-                "Produced by George Martin. Recorded at EMI Studios, Abbey Road, London (1969)."
-            }
-        };
+    if (!synced_editorial_sources_.empty() &&
+        to_lower_ascii(synced_album_) == to_lower_ascii(album) &&
+        (artist.empty() || to_lower_ascii(synced_artist_) == to_lower_ascii(artist))) {
+        return synced_editorial_sources_;
     }
 
     return {
