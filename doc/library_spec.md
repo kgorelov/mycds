@@ -117,19 +117,35 @@ struct LibraryInfo {
 
 - **Why a stored `libraryId` UUID instead of hashing the mount path?** External USB drives often mount at varying paths across machines or sessions (`/media/user/MyCDs` vs. `/run/media/user/MyCDs`). Storing an immutable `libraryId` inside the library's root `.mycds/library.json` ensures the local cache at `~/.cache/mycds/library/<library_id>/` remains valid regardless of mount path.
 
-### 3.2 Disc Identification (`DiscUid` vs. CDDB Disc ID)
+### 3.2 Disc Identification (`DiscUid`) & Deduplication
 
-A library **must not** use the 32-bit CDDB Disc ID (`%08x`) as its primary key:
+A library **must not** use the 32-bit CDDB Disc ID (`%08x`) or mutable folder names as its primary key:
 1. 32-bit CDDB IDs collide across distinct commercial pressings (`doc/cddb_metadata_lookup.md`).
-2. Collectors frequently archive multiple editions of the same album (e.g., 1984 original pressing vs. 2011 remaster) that share identical or near-identical TOCs.
+2. Random per-import UUIDs (`UUIDv4`) allow silent duplication—especially when two users concurrently import the same CD into a shared remote library.
 3. Using mutable filesystem paths (`Artist/Album`) as IDs breaks playlists and caches whenever a user fixes a typo in an artist or album title.
 
-**Solution:**
-- Every disc added to a library receives an immutable **`DiscUid`** (lowercase UUIDv4 string, e.g. `"d4f8a910-5c1e-4b8e-9a31-2f1c7e804b12"`).
-- Each `DiscRecord` also stores secondary lookup keys:
-  - `cddbDiscId` (`8`-char lowercase hex computed via `calculate_cddb_disc_id`).
-  - `tocSignature` (SHA-256 hex of normalized `[firstTrack, lastTrack, endLba, track.index01Lba...]` for exact duplicate-TOC warnings on import).
-  - Optional `musicBrainzDiscId` and `musicBrainzReleaseId`.
+**Solution — Deterministic `UUIDv5` Identity + `tocSignature` Uniqueness:**
+
+1. **Canonical TOC Signature (`tocSignature`):**
+   - Computed deterministically from normalized Red Book sector geometry:
+     ```text
+     tocSignature = SHA-256("mycds-toc-v1:" + firstTrack + ":" + lastTrack + ":" + endLba
+                            + for each track: ":" + number + "," + type + "," + index01Lba)
+     ```
+   - Unlike 32-bit CDDB IDs, `tocSignature` hashes exact 75-fps sector frame boundaries across all tracks and lead-out. It is invariant across optical drive sample read offsets and across `.toc`/`.bin`, `.cue`/`.img`, and `.cue`/`.flac` rips of the same pressing.
+   - *(For `DiscKind::MetadataOnly` mock fixtures lacking real sector LBAs, `tocSignature` hashes canonical synthetic track numbers + durations + performer + title.)*
+2. **Deterministic `DiscUid` (`UUIDv5`):**
+   - Derived at creation time using a fixed MyCDs namespace UUID (`kMyCdsDiscNamespace`):
+     ```text
+     discUid = UUIDv5(kMyCdsDiscNamespace, tocSignature + "\0" + normalize_edition(edition))
+     ```
+     where `normalize_edition(edition)` trims ASCII/UTF-8 whitespace and case-folds (`to_lower_utf8`); for standard imports (`edition == ""`), `discUid` depends solely on `tocSignature`.
+   - **Immutability after creation:** Once committed, a disc's `discUid` stored in `disc.json` and `catalog.json` **never changes**, even if the user later edits `title`, `performer`, or `edition` via `writeDiscMeta()`. Playlists and thumbnail caches remain permanently valid.
+3. **Two-Layer Deduplication Guarantee:**
+   - **Default (`allowDuplicateToc = false`):** A library enforces at most **one** disc per `tocSignature`. Re-importing or re-ripping the same CD (even if the existing disc's metadata or `edition` was later edited) is rejected with `LibraryErrorKind::AlreadyExists` (reporting the existing `discUid`).
+   - **Intentional Multi-Edition Override (`allowDuplicateToc = true` with non-empty `edition`):** When a collector explicitly imports a second pressing that shares the exact same TOC (e.g. `edition = "1985 Japan Pressing"` vs. `"2011 Remaster"`), `ILibrary` requires `normalize_edition(edition)` to be non-empty and distinct from every existing disc with that `tocSignature`, producing a distinct deterministic `discUid` while still preventing duplicate imports of that edition.
+4. **Secondary Lookup Keys:**
+   - Each `DiscRecord` also indexes `cddbDiscId` (`8`-char lowercase hex via `calculate_cddb_disc_id`) and optional `musicBrainzDiscId` / `musicBrainzReleaseId`.
 
 ### 3.3 Disc Formats & Audio Data Representations
 
@@ -214,6 +230,7 @@ struct DiscSummary {
     std::string genre{};
     std::optional<int> releaseYear{};
     std::string cddbDiscId{};
+    std::string tocSignature{};   // Canonical Red Book TOC SHA-256 hex for O(1) duplicate checks
     std::string addedAtIso{};     // ISO-8601 UTC timestamp
     std::string updatedAtIso{};
 
@@ -362,6 +379,7 @@ The initial sketch proposed `/Band/Album/{disc.img, disk.flac, disc.cue, disc.to
 ```cpp
 enum class LibraryErrorKind {
     NotFound,             // DiscUid, PlaylistId, Artwork, or Stream file does not exist
+    AlreadyExists,        // Duplicate disc (matching DiscUid or tocSignature) rejected
     Offline,              // Removable drive unmounted or remote endpoint unreachable
     ReadOnly,             // Write transaction attempted on a read-only library
     InvalidArgument,      // Malformed metadata, unsupported image format, out-of-bounds offset
@@ -373,8 +391,15 @@ enum class LibraryErrorKind {
 
 class LibraryError : public std::runtime_error {
 public:
-    LibraryError(LibraryErrorKind kind, std::string message);
+    LibraryError(
+        LibraryErrorKind kind,
+        std::string message,
+        std::string conflictingEntityId = {});
+
     [[nodiscard]] LibraryErrorKind kind() const noexcept;
+
+    /// Populated on AlreadyExists / TransactionConflict (e.g. existing DiscUid in catalog).
+    [[nodiscard]] const std::string& conflictingEntityId() const noexcept;
 };
 ```
 
@@ -447,6 +472,12 @@ struct DiscCreateParams {
     mycds::DiscInfo discInfo{};
     std::vector<mycds::TrackInfo> tracks{};
     DiscMetadataUpdate metadata{};
+
+    /// When false (default), rejects creation with LibraryError(AlreadyExists, existingUid)
+    /// if any disc in the catalog already has the same tocSignature.
+    /// When true, metadata.edition must be non-empty and distinct from existing editions
+    /// sharing that tocSignature.
+    bool allowDuplicateToc{false};
 };
 
 struct TransactionId {
@@ -467,6 +498,9 @@ public:
 
     /// Lists compact summaries for all committed discs in the library.
     virtual std::vector<DiscSummary> listDiscs() const = 0;
+
+    /// Returns any committed discs matching the given canonical tocSignature (fast O(1) index lookup).
+    virtual std::vector<DiscSummary> findDiscsByToc(std::string_view tocSignature) const = 0;
 
     /// Fetches full DiscRecord (layout, track list, CDDB metadata, artwork inventory, articles).
     virtual DiscRecord readDiscMeta(std::string_view discUid) const = 0;
@@ -504,7 +538,9 @@ public:
     // --- Transactional Staging & Mutation ---
     virtual TransactionId beginTransaction() = 0;
 
-    /// Allocates a new DiscUid in the staging area with its Red Book layout and initial metadata.
+    /// Computes deterministic UUIDv5 DiscUid, performs fast pre-flight duplicate check against
+    /// the catalog (throwing LibraryError(AlreadyExists, existingUid) before audio data upload),
+    /// and initializes the disc in the staging area.
     virtual std::string createDisc(
         const TransactionId& tx,
         const DiscCreateParams& params) = 0;
@@ -647,41 +683,57 @@ Because remote libraries may be shared concurrently by multiple users (and local
 stateDiagram-v2
     [*] --> ActiveStaging : beginTransaction()
     ActiveStaging --> ActiveStaging : createDisc / writeDiscDataFile / writeDiscMeta / putDiscImage / putPlaylist
+    ActiveStaging --> DuplicateRejected : createDisc() pre-flight hits existing DiscUid / tocSignature
     ActiveStaging --> Validating : commitTransaction(tx)
     ActiveStaging --> Aborted : abortTransaction(tx)
     Validating --> ConflictCheck : Checksums & layout valid
     Validating --> ActiveStaging : Validation error (caller may fix or abort)
-    ConflictCheck --> Publishing : No conflicting discUid/playlistId edits
-    ConflictCheck --> ConflictFailed : Concurrent conflicting edit
+    ConflictCheck --> Publishing : No conflicting DiscUid / tocSignature / playlistId
+    ConflictCheck --> ConflictFailed : Concurrent duplicate DiscUid/TOC or conflicting edit
     Publishing --> Committed : Atomic catalog.json swap
+    DuplicateRejected --> Aborted : Caller aborts or switches to update
     Aborted --> [*] : Staging dir purged
-    ConflictFailed --> [*]
+    ConflictFailed --> [*] : Staging dir purged
     Committed --> [*]
 ```
 
-### 8.1 Staging Mechanics
+### 8.1 Staging Mechanics & Concurrent Deduplication
 
 1. **`beginTransaction()`:**
    - Records `baseCatalogRevision = currentCatalogRevision`.
-   - Creates `<root>/.mycds/staging/<tx_uuid>/tx.json` recording `txId`, `baseCatalogRevision`, `createdAt`, and an operation log (`UpsertDisc`, `DeleteDisc`, `UpsertPlaylist`, `DeletePlaylist`).
-2. **Staging Writes:**
+   - Creates `<root>/.mycds/staging/<tx_uuid>/tx.json` recording `txId`, `baseCatalogRevision`, `createdAt`, and an operation log (`CreateDisc`, `UpdateDisc`, `DeleteDisc`, `UpsertPlaylist`, `DeletePlaylist`).
+2. **Pre-Flight Deduplication in `createDisc(tx, params)`:**
+   - Computes `tocSignature` from `(params.discInfo, params.tracks)` and deterministic `discUid = compute_disc_uid(tocSignature, params.metadata.edition)`.
+   - Checks the catalog snapshot immediately—**before** ripping a physical CD or copying/uploading hundreds of megabytes of audio:
+     - If `discUid` already exists in the catalog, throws `LibraryError(AlreadyExists, ..., existingDiscUid)`.
+     - If `!params.allowDuplicateToc` and *any* committed disc already has `tocSignature`, throws `LibraryError(AlreadyExists, ..., existingDiscUid)`.
+     - If `params.allowDuplicateToc`, verifies `normalize_edition(params.metadata.edition)` is non-empty and differs from every committed disc sharing `tocSignature`; otherwise throws `LibraryError(AlreadyExists)` (or `InvalidArgument` if `edition` is empty).
+3. **Staging Writes:**
    - New or modified disc files are written exclusively inside `.mycds/staging/<tx_uuid>/discs/<disc_uid>/`.
+   - Because staging paths are namespaced by `<tx_uuid>`, two users concurrently importing the same CD on a shared remote library never overwrite each other's in-flight staging files even though both compute the identical `discUid`.
    - Committed discs remain untouched while staging is in progress; concurrent readers see a consistent snapshot at `baseCatalogRevision`.
    - `putDiscImage()` decodes the uploaded image (JPEG/PNG/WebP), validates dimensions, generates `256px` and `512px` thumbnails, computes SHA-256, and writes all variants into the staging disc folder.
-3. **`commitTransaction(tx)`:**
+4. **`commitTransaction(tx)`:**
    - **Completeness Validation:**
      - For `DiscKind::Cdda`, verifies at least one `DiscDataFormat` is registered, all referenced descriptor and audio files exist in staging (or already exist in the committed disc for metadata-only edits), and opening the staged `DiscSource` succeeds with matching `DiscInfo::endLba` and track count.
      - For `DiscKind::MetadataOnly`, verifies `discInfo`, `tracks`, and `discMetadata` invariants without requiring audio files.
-   - **Concurrency & Rebase Rule (Optimistic Concurrency Control):**
+   - **Concurrency, Deduplication & Rebase Rule (Optimistic Concurrency Control):**
      - Acquires commit lock (`.mycds/lock` `flock` on `LocalLibrary`; conditional `If-Match: <etag>` CAS loop on future S3 `RemoteLibrary`).
      - Re-reads the latest committed `catalog.json`.
-     - If `latestRevision != tx.baseCatalogRevision`:
-       - **Disjoint changes auto-merge:** If concurrent commits added/modified *different* `discUid`s and `playlistId`s than `tx`, `tx` rebases cleanly onto `latestRevision + 1`.
-       - **Overlapping changes conflict:** If any `discUid` or `playlistId` touched by `tx` has a newer `metaRevision`/`artworkRevision`/`revision` than `tx` observed, `commitTransaction()` throws `LibraryError(TransactionConflict)` without clobbering concurrent work.
+     - **Atomic Commit-Time Deduplication (2-User Concurrent Import Race):**
+       - For every `CreateDisc` operation in `tx`, re-evaluates the uniqueness rules against the latest `catalog.json`:
+         - `discUid` must not exist in `catalog.json`.
+         - If `!allowDuplicateToc`, `tocSignature` must not exist in `catalog.json`.
+         - If `allowDuplicateToc`, `(tocSignature, normalize_edition(edition))` must not exist in `catalog.json`.
+       - Therefore, if User A and User B concurrently start importing the same CD at `catalogRevision = N`, both compute the **same deterministic `discUid`** and stage in their separate `<tx_A>` / `<tx_B>` workspaces. User A commits `N + 1` first; when User B calls `commitTransaction(tx_B)`, this check sees `discUid` / `tocSignature` now present in `N + 1`, aborts and cleans up `.mycds/staging/<tx_B>/`, and throws `LibraryError(AlreadyExists, ..., existingDiscUid)`—guaranteeing **zero duplicate discs**.
+     - **Update Conflict vs. Auto-Merge:**
+       - If `latestRevision != tx.baseCatalogRevision` and all `CreateDisc` uniqueness checks pass:
+         - **Disjoint changes auto-merge:** If concurrent commits added/modified *different* `discUid`s (with non-conflicting `tocSignature`s) and `playlistId`s than `tx`, `tx` rebases cleanly onto `latestRevision + 1`.
+         - **Overlapping edits conflict:** If any existing `discUid` or `playlistId` updated/deleted by `tx` has a newer `metaRevision`/`artworkRevision`/`revision` than `tx` observed at `baseCatalogRevision`, `commitTransaction()` throws `LibraryError(TransactionConflict, ..., entityId)` without clobbering concurrent work.
    - **Atomic Publish (`LocalLibrary`):**
      - `fsync()` staged files, atomically move/swap staged disc directories into `<Artist>/<Album>/` (using a temporary backup path for updates so rollback on I/O error is lossless), write `.mycds/catalog.json.tmp`, `fsync()`, and `rename(".mycds/catalog.json.tmp", ".mycds/catalog.json")`.
      - Remove `.mycds/staging/<tx_uuid>/` and update `LibraryMetadataCache`.
-4. **Orphan Transaction Garbage Collection:**
+5. **Orphan Transaction Garbage Collection:**
    - Transactions inactive for longer than a configurable lease TTL (default `24 hours`) are automatically cleaned up on library open or maintenance sweep.
 
 ---
@@ -721,7 +773,10 @@ flowchart LR
 | **4. Online Artwork** | Cover Art Archive (`coverartarchive.org/release/<mbid>`) when local artwork is missing | Downloads available `Front`, `Back`, `Medium` (`DiscArt`), and `Booklet` images |
 | **5. Editorial & Disc Info** | Wikipedia MediaWiki REST summary API (via MusicBrainz Wikidata/Wikipedia relation or `Artist + Album` search) + release notes | Populates `editorialArticles` (`"Wikipedia"`, `"Release Notes"`), replacing the hardcoded text previously in `DiskInfoState` |
 
-- **Duplicate Detection on Import:** Before staging heavy audio files, the importer checks whether any disc in the target library already matches `tocSignature`. If found, it surfaces a warning allowing the user to skip, import as a distinct `edition` (e.g., `"Japan Pressing"`), or update the existing disc.
+- **Duplicate Prevention on Import:**
+  1. Immediately after Stage 1 parses the image layout (`tocSignature`), the importer queries `library->findDiscsByToc(tocSignature)` (and `createDisc()` enforces the same check atomically).
+  2. By default, re-importing an existing CD stops immediately with `LibraryErrorKind::AlreadyExists` before any audio copying or online lookups occur; in the GUI/CLI, the user can choose to **Skip / Open Existing**, **Update Metadata/Artwork** on the existing `discUid`, or explicitly import a separate pressing (`allowDuplicateToc = true` with a required `edition` label such as `"1985 Japan Pressing"`).
+  3. If a concurrent user commits the same CD while an import is in progress, `commitTransaction()` catches the duplicate atomically (`AlreadyExists`), purges the staged files, and surfaces the newly committed disc to the user.
 
 ---
 
@@ -742,7 +797,7 @@ flowchart LR
    - Subcommands / flags for headless testing and batch management:
      - `library init <path> [--name <name>]`
      - `library list [--library <path_or_id>]`
-     - `library import <cue_or_toc_path> --library <path_or_id> [--enrich / --no-enrich]`
+     - `library import <cue_or_toc_path> --library <path_or_id> [--edition <label>] [--enrich / --no-enrich]`
      - `library rescan --library <path_or_id>`
 
 ---
@@ -750,9 +805,9 @@ flowchart LR
 ## 11. Implementation Phases
 
 ### Phase 1 — Core Library Domain, `ILibrary` API & Local Cache
-- Define `src/library/` domain headers (`library_types.hpp`, `library.hpp`, `library_error.hpp`, `random_access_stream.hpp`).
+- Define `src/library/` domain headers (`library_types.hpp`, `library.hpp`, `library_error.hpp`, `random_access_stream.hpp`, `disc_identity.hpp` for `tocSignature` and deterministic `UUIDv5` `DiscUid`).
 - Implement `LibraryMetadataCache` (`~/.cache/mycds/library/<library_id>/`) with two-phase revision diffing and atomic JSON persistence.
-- Unit tests covering revision diffing, cold-cache load, incremental delta sync, deletion pruning, and offline fallback.
+- Unit tests covering deterministic `DiscUid` equivalence across `.toc`/`.cue` sources, revision diffing, cold-cache load, incremental delta sync, deletion pruning, and offline fallback.
 
 ### Phase 2 — `MockLibrary` & Removal of Hardcoded GUI Mocks
 - Implement `MockLibrary` (`ILibrary` implementation storing `DiscKind::MetadataOnly` discs, playlists, procedural/test cover images, and editorial articles in memory or JSON fixtures, with full transaction semantics).
@@ -767,7 +822,7 @@ flowchart LR
 ### Phase 4 — `LocalLibrary` Backend, Artwork Decoding/Thumbnails & GUI Textures
 - Implement `LocalLibrary` with `.mycds/library.json`, `.mycds/catalog.json`, UTF-8 cross-filesystem path sanitization, transactional `.mycds/staging/<tx_id>/`, optimistic concurrency checks, atomic `rename()` commits, and self-healing `rescan()`.
 - Integrate lightweight image decoding/resizing (`stb_image` / `stb_image_resize2` / `stb_image_write`) for automatic `256px` / `512px` thumbnail generation and OpenGL texture loading in `LibraryScreen`, `CdCoverWidget`, and `DiskInfoScreen`.
-- Unit and crash-safety tests covering concurrent transactions, conflict detection, rollback on corrupt/truncated data, and directory name collision handling.
+- Unit and crash-safety tests covering single-user double-import rejection (`AlreadyExists`), two-transaction concurrent duplicate-import race rejection, intentional multi-edition override (`allowDuplicateToc` + `edition`), conflict detection on concurrent edits, rollback on corrupt/truncated data, and directory name collision handling.
 
 ### Phase 5 — Disc Import & Enrichment Pipeline
 - Implement `DiscImporter` (importing `.cue`/`.toc` + `.bin`/`.img`/`.flac` + companion local scans + `.mycds.json` sidecars into a `LocalLibrary` transaction).
