@@ -63,21 +63,22 @@ This suggests that changing the library must be transactional. There should be a
 This is not an extensive API description, it's just an idea of what it should look like
 
   - List Discs
-  - Get disc meta info
-  - Get disc cover image
-  - Get disc inlay images
-  - Get disc cover thumbnails
-  - Get disc inlay thumbnails
+  - Read disc meta info
+  - Read disc cover image
+  - Read other disc images (back inlay image, booklet, disc art, etc...)
+  - Read disc cover thumbnails
+  - Read disc other images thumbnails
   - Read disc data (specifying format, from offset)
   - List playlists
-  - Get playlist
+  - Read playlist
   - Create Disc
   - Write disc data
   - Write disc meta (well... I'm not sure whether the user should be able to write CUE or TOC or both directly or whether the library must take a data structure and generate a TOC or CUE inside or maybe even some other file format)
   - Write disc cover image (and thumbnails)
-  - Write disc inlay images (and thumbnails)
+  - Write disc other images (and thumbnails)
   - Commit changes
 
+Maybe we should unify "read / write" images so that we have just one pair of methods, but the user should be able to read only the first one.
 
 
 ## Proposed structure on the file system for the local library
@@ -93,3 +94,18 @@ This is not an extensive local library layout description, subject to challenge 
 
 /Playlists
   /playlist_name.json
+
+
+## Importing discs into the library
+There will be at least two ways to add discs into the library:
+1. Grab a real CD (will be implemented later)
+2. Import a disc from an existing image (cue/toc + image + cover if present)
+
+On import, the disc must be enriched with additional information if possible:
+  - cover image
+  - inlay images
+  - disc info (articles, wiki, what we had
+
+# Phases
+One of the implementation phases must be getting rid of the mock library and moving those mock discs into real library mocks (mock discs will contain no real data).
+Another phase should be implementing
