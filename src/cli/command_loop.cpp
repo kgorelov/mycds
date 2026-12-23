@@ -3,6 +3,8 @@
 #include "audio/audio_output.hpp"
 #include "domain/audio_format.hpp"
 #include "inspect.hpp"
+#include "library/disc_importer.hpp"
+#include "library/local_library.hpp"
 #include "metadata/cddb_disc_id.hpp"
 #include "metadata/cddb_provider.hpp"
 #include "metadata/metadata_matcher.hpp"
@@ -811,6 +813,10 @@ void print_cli_usage(std::string_view program_name, std::ostream& out) {
         << "  --inspect                                        Print disc layout inspection and exit\n"
         << "  --compare <src1> <src2>                          Inspect and compare two disc layouts and exit\n"
         << "  metadata <lookup|show|edit|save|export-cue>      Run one-shot metadata command and exit\n"
+        << "  library init <path> [--name <name>]              Initialize a new local CD library\n"
+        << "  library list --library <path>                    List discs in a local library\n"
+        << "  library import <cue_or_toc> --library <path> [--edition <label>] [--enrich|--no-enrich]\n"
+        << "  library rescan --library <path>                  Rebuild local library catalog index\n"
         << "  --cddb-url <url>                                 Override CDDB CGI endpoint URL\n"
         << "  --sidecar <path>                                 Override sidecar metadata file path\n"
         << "  --test-tone [seconds]                            Play 440 Hz PCM test signal via AudioOutput\n"
@@ -832,6 +838,122 @@ int run_cdplayer_cli(
         err << "Error: No disc source specified. Provide --device <path> or --image <path>.\n";
         print_cli_usage(prog, err);
         return 1;
+    }
+
+    // One-shot library subcommands: init | list | import | rescan
+    if (std::string_view(argv[1]) == "library") {
+        if (argc < 3) {
+            err << "Error: Missing library subcommand (init, list, import, rescan).\n";
+            print_cli_usage(prog, err);
+            return 1;
+        }
+        const std::string_view subcmd(argv[2]);
+        std::string lib_path;
+        std::string lib_name = "Local CD Library";
+        std::string edition;
+        std::string target_arg;
+        bool enrich = true;
+
+        for (int i = 3; i < argc; ++i) {
+            const std::string_view a(argv[i]);
+            if (a == "--library" && i + 1 < argc) {
+                lib_path = argv[++i];
+            } else if (a == "--name" && i + 1 < argc) {
+                lib_name = argv[++i];
+            } else if (a == "--edition" && i + 1 < argc) {
+                edition = argv[++i];
+            } else if (a == "--enrich") {
+                enrich = true;
+            } else if (a == "--no-enrich") {
+                enrich = false;
+            } else if (!a.empty() && a[0] != '-' && target_arg.empty()) {
+                target_arg = std::string(a);
+            } else {
+                err << "Error: Unknown library argument '" << a << "'.\n";
+                return 1;
+            }
+        }
+
+        try {
+            if (subcmd == "init") {
+                const std::string path = !target_arg.empty() ? target_arg : lib_path;
+                if (path.empty()) {
+                    err << "Error: library init requires <path>.\n";
+                    return 1;
+                }
+                auto lib = library::LocalLibrary::create(path, lib_name);
+                const auto info = lib->getLibraryInfo();
+                out << "Initialized library '" << info.displayName
+                    << "' (" << info.libraryId << ") at " << info.uriOrPath << "\n";
+                return 0;
+            }
+            if (subcmd == "list") {
+                const std::string path = !lib_path.empty() ? lib_path : target_arg;
+                if (path.empty()) {
+                    err << "Error: library list requires --library <path>.\n";
+                    return 1;
+                }
+                auto lib = library::LocalLibrary::open(path, true);
+                const auto discs = lib->listDiscs();
+                out << "Library: " << lib->getLibraryInfo().displayName
+                    << " (" << discs.size() << " discs)\n";
+                for (const auto& d : discs) {
+                    out << "  " << d.discUid << "  "
+                        << (d.performer.empty() ? "Unknown Artist" : d.performer) << " - "
+                        << (d.title.empty() ? "Unknown Album" : d.title);
+                    if (!d.edition.empty()) out << " [" << d.edition << "]";
+                    if (d.releaseYear.has_value()) out << " (" << *d.releaseYear << ")";
+                    out << "  [" << d.trackCount << " tracks]\n";
+                }
+                return 0;
+            }
+            if (subcmd == "import") {
+                if (target_arg.empty() || lib_path.empty()) {
+                    err << "Error: library import requires <cue_or_toc_path> --library <path>.\n";
+                    return 1;
+                }
+                auto lib = library::LocalLibrary::open(lib_path);
+                library::DiscImporter importer;
+                const auto res = importer.importImage(*lib, library::ImportOptions{
+                    .descriptorPath = target_arg,
+                    .edition = edition,
+                    .allowDuplicateToc = !edition.empty(),
+                    .enrich = enrich,
+                    .onProgress = [&](std::string_view status) {
+                        out << "[Import] " << status << "\n";
+                    },
+                });
+                out << "Imported disc " << res.discUid << ": "
+                    << res.performer << " - " << res.title
+                    << " (rev " << res.catalogRevision
+                    << ", files=" << res.copiedFileCount
+                    << ", art=" << res.artworkCount
+                    << ", articles=" << res.articleCount << ")\n";
+                for (const auto& w : res.warnings) {
+                    err << "Warning: " << w << "\n";
+                }
+                return 0;
+            }
+            if (subcmd == "rescan") {
+                const std::string path = !lib_path.empty() ? lib_path : target_arg;
+                if (path.empty()) {
+                    err << "Error: library rescan requires --library <path>.\n";
+                    return 1;
+                }
+                auto lib = library::LocalLibrary::open(path);
+                const auto report = lib->rescan();
+                out << "Rescan complete: rev=" << report.newCatalogRevision
+                    << ", discs=" << report.discCount
+                    << ", playlists=" << report.playlistCount
+                    << ", skipped=" << report.skippedCorruptCount << "\n";
+                return 0;
+            }
+            err << "Error: Unknown library subcommand '" << subcmd << "'.\n";
+            return 1;
+        } catch (const std::exception& ex) {
+            err << "Error: " << ex.what() << "\n";
+            return 1;
+        }
     }
 
     struct SourceSpec {

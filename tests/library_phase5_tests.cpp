@@ -1,0 +1,314 @@
+#include "cli/command_loop.hpp"
+#include "domain/audio_format.hpp"
+#include "library/disc_enrichment.hpp"
+#include "library/disc_importer.hpp"
+#include "library/http_client.hpp"
+#include "library/library_error.hpp"
+#include "library/local_library.hpp"
+#include "metadata/metadata_store.hpp"
+
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#ifdef MYCDS_HAVE_GDK_PIXBUF
+#include <gdk-pixbuf/gdk-pixbuf.h>
+#endif
+
+namespace mycds::library {
+namespace {
+
+namespace fs = std::filesystem;
+
+class ScopedTempDir {
+public:
+    explicit ScopedTempDir(const std::string& label) {
+        path_ = fs::temp_directory_path() /
+                ("mycds_lib_p5_" + label + "_" + std::to_string(static_cast<long>(::getpid())) +
+                 "_" + std::to_string(++counter_));
+        fs::remove_all(path_);
+        fs::create_directories(path_);
+    }
+
+    ~ScopedTempDir() {
+        std::error_code ec;
+        fs::remove_all(path_, ec);
+    }
+
+    ScopedTempDir(const ScopedTempDir&) = delete;
+    ScopedTempDir& operator=(const ScopedTempDir&) = delete;
+
+    [[nodiscard]] const fs::path& path() const noexcept { return path_; }
+
+private:
+    static inline int counter_ = 0;
+    fs::path path_{};
+};
+
+class MockHttpClient final : public IHttpClient {
+public:
+    std::map<std::string, HttpResponse> responses{};
+    std::vector<std::string> requestedUrls{};
+    bool failAll{false};
+
+    HttpResponse get(
+        const std::string& url,
+        const std::string& /*user_agent*/,
+        long /*connect_timeout_ms*/,
+        long /*request_timeout_ms*/) override {
+        requestedUrls.push_back(url);
+        if (failAll) {
+            throw LibraryError(LibraryErrorKind::Offline, "Simulated offline network");
+        }
+        for (const auto& [needle, resp] : responses) {
+            if (url.find(needle) != std::string::npos) {
+                return resp;
+            }
+        }
+        return HttpResponse{.statusCode = 404};
+    }
+};
+
+class SilentCddbTransport final : public mycds::CddbHttpTransport {
+public:
+    std::string performGet(const std::string&, long, long) override {
+        return "202 No match for disc ID\r\n";
+    }
+};
+
+std::vector<std::byte> to_bytes(std::string_view s) {
+    std::vector<std::byte> out(s.size());
+    std::memcpy(out.data(), s.data(), s.size());
+    return out;
+}
+
+std::vector<std::byte> make_pcm(std::size_t sectors) {
+    const std::size_t samples = sectors * mycds::AudioFormat::kFramesPerSector * mycds::AudioFormat::kChannels;
+    std::vector<std::byte> out(samples * 2U);
+    for (std::size_t i = 0; i < samples; ++i) {
+        const std::int16_t s = static_cast<std::int16_t>(((i * 73U) % 14000U) - 7000);
+        out[i * 2U] = static_cast<std::byte>(s & 0xFF);
+        out[i * 2U + 1U] = static_cast<std::byte>((s >> 8) & 0xFF);
+    }
+    return out;
+}
+
+void write_bytes(const fs::path& p, const std::vector<std::byte>& data) {
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(out.is_open()) << p;
+    out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+    ASSERT_TRUE(out.good());
+}
+
+void write_text(const fs::path& p, std::string_view s) {
+    write_bytes(p, to_bytes(s));
+}
+
+#ifdef MYCDS_HAVE_GDK_PIXBUF
+std::vector<std::byte> make_png(int w, int h, guint32 rgba) {
+    GdkPixbuf* pb = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, w, h);
+    gdk_pixbuf_fill(pb, rgba);
+    gchar* buf = nullptr;
+    gsize sz = 0;
+    GError* err = nullptr;
+    const gboolean ok = gdk_pixbuf_save_to_buffer(pb, &buf, &sz, "png", &err, nullptr);
+    g_object_unref(pb);
+    EXPECT_TRUE(ok);
+    if (err) g_error_free(err);
+    std::vector<std::byte> out(sz);
+    std::memcpy(out.data(), buf, sz);
+    g_free(buf);
+    return out;
+}
+#endif
+
+TEST(DiscEnrichmentTest, UrlEncodeHandlesSpacesAndUtf8) {
+    EXPECT_EQ(url_encode("OK Computer"), "OK%20Computer");
+    EXPECT_EQ(url_encode("a-b_c.d~e"), "a-b_c.d~e");
+}
+
+TEST(DiscImporterTest, ImportsWithLocalAssetsAndOnlineEnrichmentAndSkipsDuplicateBeforeHttp) {
+    ScopedTempDir tmp("import_enrich");
+    const fs::path src_dir = tmp.path() / "source_album";
+    fs::create_directories(src_dir);
+
+    constexpr std::size_t kSectors = 16;
+    const auto pcm = make_pcm(kSectors);
+    const fs::path cue_path = src_dir / "album.cue";
+    write_bytes(src_dir / "album.bin", pcm);
+    write_text(cue_path,
+               "FILE \"album.bin\" BINARY\n"
+               "  TRACK 01 AUDIO\n"
+               "    INDEX 01 00:00:00\n"
+               "  TRACK 02 AUDIO\n"
+               "    INDEX 01 00:00:08\n");
+
+#ifdef MYCDS_HAVE_GDK_PIXBUF
+    const auto local_front_png = make_png(400, 400, 0xFF0000FFU);
+    const auto remote_back_png = make_png(300, 300, 0x00FF00FFU);
+    write_bytes(src_dir / "cover.png", local_front_png);
+#endif
+
+    auto http = std::make_shared<MockHttpClient>();
+    http->responses["musicbrainz.org/ws/2/discid/"] = HttpResponse{
+        .statusCode = 200,
+        .contentType = "application/json",
+        .body = to_bytes(
+            R"({
+                "releases": [{
+                    "id": "mbid-1234",
+                    "title": "Enriched Album",
+                    "date": "2001-05-14",
+                    "artist-credit": [{"name": "Enriched Artist"}],
+                    "media": [{
+                        "tracks": [
+                            {"position": 1, "title": "First Song"},
+                            {"position": 2, "title": "Second Song"}
+                        ]
+                    }],
+                    "relations": [{
+                        "type": "wikipedia",
+                        "url": {"resource": "https://en.wikipedia.org/wiki/Enriched_Album"}
+                    }]
+                }]
+            })"),
+    };
+#ifdef MYCDS_HAVE_GDK_PIXBUF
+    http->responses["coverartarchive.org/release/mbid-1234"] = HttpResponse{
+        .statusCode = 200,
+        .contentType = "application/json",
+        .body = to_bytes(
+            R"({
+                "images": [
+                    {"front": true, "image": "https://example.test/remote_front.png"},
+                    {"back": true, "image": "https://example.test/remote_back.png"}
+                ]
+            })"),
+    };
+    http->responses["example.test/remote_back.png"] = HttpResponse{
+        .statusCode = 200,
+        .contentType = "image/png",
+        .body = remote_back_png,
+    };
+#endif
+    http->responses["en.wikipedia.org/api/rest_v1/page/summary/Enriched_Album"] = HttpResponse{
+        .statusCode = 200,
+        .contentType = "application/json",
+        .body = to_bytes(
+            R"({
+                "type": "standard",
+                "extract": "Enriched Album is a 2001 studio album.",
+                "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/Enriched_Album"}}
+            })"),
+    };
+
+    auto pipeline = std::make_shared<DiscEnrichmentPipeline>(
+        http, std::make_shared<SilentCddbTransport>());
+    DiscImporter importer(pipeline);
+
+    auto lib = LocalLibrary::create(tmp.path() / "lib", "Test Lib");
+    const ImportResult res = importer.importImage(*lib, ImportOptions{
+        .descriptorPath = cue_path,
+        .enrich = true,
+    });
+
+    EXPECT_EQ(res.title, "Enriched Album");
+    EXPECT_EQ(res.performer, "Enriched Artist");
+    EXPECT_EQ(res.copiedFileCount, 2U);
+    EXPECT_EQ(res.articleCount, 1U);
+#ifdef MYCDS_HAVE_GDK_PIXBUF
+    // Local front cover preserved + remote back inlay fetched (remote front skipped!).
+    EXPECT_EQ(res.artworkCount, 2U);
+#endif
+
+    const DiscRecord rec = lib->readDiscMeta(res.discUid);
+    EXPECT_EQ(rec.discMetadata.releaseYear, 2001);
+    ASSERT_EQ(rec.trackMetadata.size(), 2U);
+    EXPECT_EQ(rec.trackMetadata[0].title, "First Song");
+    ASSERT_EQ(rec.editorialArticles.size(), 1U);
+    EXPECT_EQ(rec.editorialArticles[0].sourceName, "Wikipedia");
+
+    // Verify playback through LocalLibrary yields identical PCM.
+    auto src = lib->openDiscSource(res.discUid);
+    EXPECT_EQ(src->readAudioSectors(0, kSectors), pcm);
+
+    // Re-import must fail with AlreadyExists BEFORE issuing any HTTP request!
+    http->requestedUrls.clear();
+    try {
+        (void)importer.importImage(*lib, ImportOptions{.descriptorPath = cue_path, .enrich = true});
+        FAIL() << "Expected AlreadyExists on duplicate import";
+    } catch (const LibraryError& err) {
+        EXPECT_EQ(err.kind(), LibraryErrorKind::AlreadyExists);
+        EXPECT_EQ(err.conflictingEntityId(), res.discUid);
+    }
+    EXPECT_TRUE(http->requestedUrls.empty());
+
+    // Offline enrichment failure produces warnings without blocking multi-edition import.
+    http->failAll = true;
+    const ImportResult jp_res = importer.importImage(*lib, ImportOptions{
+        .descriptorPath = cue_path,
+        .edition = "Japan Edition",
+        .allowDuplicateToc = true,
+        .enrich = true,
+    });
+    EXPECT_NE(jp_res.discUid, res.discUid);
+    EXPECT_FALSE(jp_res.warnings.empty());
+}
+
+TEST(DiscImporterTest, CliLibrarySubcommandsWorkEndToEnd) {
+    ScopedTempDir tmp("cli");
+    const fs::path lib_dir = tmp.path() / "my_lib";
+    const fs::path src_dir = tmp.path() / "src";
+    fs::create_directories(src_dir);
+
+    write_bytes(src_dir / "disc.bin", make_pcm(8));
+    const fs::path cue_path = src_dir / "disc.cue";
+    write_text(cue_path,
+               "PERFORMER \"CLI Band\"\n"
+               "TITLE \"CLI Album\"\n"
+               "FILE \"disc.bin\" BINARY\n"
+               "  TRACK 01 AUDIO\n"
+               "    TITLE \"One\"\n"
+               "    INDEX 01 00:00:00\n");
+
+    auto run_cli = [](std::vector<std::string> args) {
+        std::vector<const char*> argv;
+        argv.push_back("cdplayer");
+        for (const auto& a : args) argv.push_back(a.c_str());
+        std::istringstream in;
+        std::ostringstream out;
+        std::ostringstream err;
+        const int rc = mycds::run_cdplayer_cli(static_cast<int>(argv.size()), argv.data(), in, out, err);
+        return std::tuple{rc, out.str(), err.str()};
+    };
+
+    const auto [init_rc, init_out, init_err] = run_cli({"library", "init", lib_dir.string(), "--name", "CLI Lib"});
+    EXPECT_EQ(init_rc, 0) << init_err;
+    EXPECT_NE(init_out.find("CLI Lib"), std::string::npos);
+
+    const auto [imp_rc, imp_out, imp_err] =
+        run_cli({"library", "import", cue_path.string(), "--library", lib_dir.string(), "--no-enrich"});
+    EXPECT_EQ(imp_rc, 0) << imp_err;
+    EXPECT_NE(imp_out.find("CLI Album"), std::string::npos);
+
+    const auto [list_rc, list_out, list_err] = run_cli({"library", "list", "--library", lib_dir.string()});
+    EXPECT_EQ(list_rc, 0) << list_err;
+    EXPECT_NE(list_out.find("CLI Band - CLI Album"), std::string::npos);
+
+    const auto [scan_rc, scan_out, scan_err] = run_cli({"library", "rescan", "--library", lib_dir.string()});
+    EXPECT_EQ(scan_rc, 0) << scan_err;
+    EXPECT_NE(scan_out.find("discs=1"), std::string::npos);
+}
+
+} // namespace
+} // namespace mycds::library

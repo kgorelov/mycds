@@ -9,6 +9,7 @@
 #include "gui/artwork_draw.h"
 #include "gui/cd_ui_style.h"
 #include "gui/screens/eject_menu_common.h"
+#include "library/disc_importer.hpp"
 
 namespace mycds::gui {
 
@@ -61,6 +62,7 @@ void RenderImageFileScreen(GuiSessionState& session, bool just_entered, const Ui
     const ImVec2 nav_pos = ImGui::GetCursorScreenPos();
     const bool can_load = !browser.selected_file().empty();
     constexpr float kLoadBtnW = 142.0f;
+    constexpr float kImportBtnW = 152.0f;
     constexpr float kIconBtnW = 36.0f;
     constexpr float kIconBtnH = 32.0f;
     constexpr float kIconGap = 6.0f;
@@ -71,7 +73,33 @@ void RenderImageFileScreen(GuiSessionState& session, bool just_entered, const Ui
                                  theme, false, can_load)) {
         try_load_selected(browser.selected_file());
     }
-    cur_x += kLoadBtnW + 12.0f;
+    cur_x += kLoadBtnW + 8.0f;
+
+    const bool can_import = can_load &&
+        session.library_screen.active_library &&
+        !session.library_screen.active_library->getLibraryInfo().readOnly &&
+        session.library_screen.active_library->getLibraryInfo().type != mycds::library::LibraryType::Mock;
+    if (RenderHardwareTextButton("##BtnImportImage", "Import to Library",
+                                 ImVec2(cur_x, nav_pos.y), ImVec2(kImportBtnW, kIconBtnH),
+                                 theme, false, can_import)) {
+        try {
+            mycds::library::DiscImporter importer;
+            const auto res = importer.importImage(
+                *session.library_screen.active_library,
+                mycds::library::ImportOptions{
+                    .descriptorPath = browser.selected_file(),
+                    .enrich = true,
+                });
+            session.sync_active_library(session.library_screen.active_cache.get());
+            state.import_status = "Imported: " + (res.performer.empty() ? "Unknown" : res.performer) +
+                " - " + (res.title.empty() ? res.discUid.substr(0, 8) : res.title);
+            state.import_status_is_error = false;
+        } catch (const std::exception& ex) {
+            state.import_status = std::string("Import failed: ") + ex.what();
+            state.import_status_is_error = true;
+        }
+    }
+    cur_x += kImportBtnW + 12.0f;
 
     if (RenderHardwareIconButton("##ImgHome", ImVec2(cur_x, nav_pos.y),
                                  ImVec2(kIconBtnW, kIconBtnH), NavButtonIcon::Home, "Home directory", theme)) {
@@ -150,8 +178,17 @@ void RenderImageFileScreen(GuiSessionState& session, bool just_entered, const Ui
         ImGui::SetWindowFocus("##ImageBrowserList");
     }
 
-    // Active substring filter bar
-    if (!browser.filter_query().empty()) {
+    // Active substring filter bar / import status banner
+    if (!state.import_status.empty()) {
+        const ImVec4 col = state.import_status_is_error
+            ? ImVec4(0.95f, 0.42f, 0.38f, 1.0f)
+            : theme.content.text_accent;
+        ImGui::TextColored(col, "%s", state.import_status.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Dismiss##ImportStatus")) {
+            state.import_status.clear();
+        }
+    } else if (!browser.filter_query().empty()) {
         ImGui::TextColored(theme.content.text_accent, "Filter: \"%s\"",
                            browser.filter_query().c_str());
         ImGui::SameLine();

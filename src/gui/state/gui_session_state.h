@@ -57,6 +57,8 @@ struct ImageBrowserViewState {
     char path_buf[512]{};
     std::filesystem::path synced_dir{};
     bool parent_selected{false};
+    std::string import_status{};
+    bool import_status_is_error{false};
 };
 
 struct LibraryScreenViewState {

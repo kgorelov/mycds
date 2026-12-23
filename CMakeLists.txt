@@ -99,7 +99,10 @@ add_library(mycds_core STATIC
     src/audio/audio_output.cpp
     src/cli/command_loop.cpp
     src/inspect.cpp
+    src/library/disc_enrichment.cpp
     src/library/disc_identity.cpp
+    src/library/disc_importer.cpp
+    src/library/http_client.cpp
     src/library/image_codec.cpp
     src/library/library_json.cpp
     src/library/library_metadata_cache.cpp
@@ -304,6 +307,20 @@ if(GTest_FOUND)
         GTest::gtest_main
     )
     add_test(NAME library_phase4_tests COMMAND library_phase4_tests)
+
+    add_executable(library_phase5_tests
+        tests/library_phase5_tests.cpp
+    )
+    target_compile_options(library_phase5_tests PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+    )
+    target_link_libraries(library_phase5_tests PRIVATE
+        mycds_core
+        GTest::gtest_main
+    )
+    add_test(NAME library_phase5_tests COMMAND library_phase5_tests)
 
     add_executable(address_conversion_tests
         tests/address_conversion_tests.cpp
