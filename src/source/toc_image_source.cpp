@@ -3,6 +3,7 @@
 #include "domain/audio_format.hpp"
 #include "source/cue_image_source.hpp"
 #include "source/image_source.hpp"
+#include "source/mirage_library_stream.hpp"
 
 #include <algorithm>
 #include <array>
@@ -88,6 +89,50 @@ TocImageSource::TocImageSource(const std::filesystem::path& toc_path)
         throw DiscSourceError(DiscSourceErrorKind::CorruptImage, msg);
     }
 
+    initialize_loaded_disc(path_str, false);
+}
+
+TocImageSource::TocImageSource(
+    std::string descriptor_logical_name,
+    LibraryStreamOpener stream_opener)
+    : impl_(std::make_unique<Impl>()) {
+    if (!stream_opener) {
+        throw DiscSourceError(
+            DiscSourceErrorKind::OpenFailed,
+            "TocImageSource requires a non-null LibraryStreamOpener");
+    }
+
+    GError* error = nullptr;
+    if (!mirage_initialize(&error)) {
+        std::string msg = "Failed to initialize libMirage: ";
+        msg += (error ? error->message : "unknown error");
+        if (error) {
+            g_error_free(error);
+        }
+        throw DiscSourceError(DiscSourceErrorKind::OpenFailed, msg);
+    }
+
+    impl_->context = MIRAGE_CONTEXT(g_object_new(MIRAGE_TYPE_CONTEXT, nullptr));
+    mirage_context_attach_library_stream_opener(impl_->context, std::move(stream_opener));
+
+    gchar* filenames[] = {const_cast<gchar*>(descriptor_logical_name.c_str()), nullptr};
+    impl_->disc = mirage_context_load_image(impl_->context, filenames, &error);
+    if (!impl_->disc) {
+        std::string msg = "Failed to load virtual TOC image '" + descriptor_logical_name + "': ";
+        msg += (error ? error->message : "unknown error");
+        if (error) {
+            g_error_free(error);
+        }
+        throw DiscSourceError(DiscSourceErrorKind::CorruptImage, msg);
+    }
+
+    initialize_loaded_disc(descriptor_logical_name, true);
+}
+
+void TocImageSource::initialize_loaded_disc(
+    const std::string& path_str,
+    bool use_stream_size_validation) {
+    GError* error = nullptr;
     const gint num_sessions = mirage_disc_get_number_of_sessions(impl_->disc);
     const gint num_tracks = mirage_disc_get_number_of_tracks(impl_->disc);
     if (num_tracks <= 0) {
@@ -294,23 +339,63 @@ TocImageSource::TocImageSource(const std::filesystem::path& toc_path)
                             " of '" + path_str + "'");
                 }
 
-                const gint read_last = mirage_fragment_read_main_data_fast(
-                    frag.get(),
-                    frag_len - 1,
-                    probe_buffer.data(),
-                    static_cast<gint>(AudioFormat::kBytesPerSector),
-                    &frag_error);
-                if (read_last != static_cast<gint>(AudioFormat::kBytesPerSector)) {
-                    std::string msg = "Truncated or unreadable audio data file for track " +
-                                      std::to_string(track_info.number) + " in '" + path_str + "'";
-                    if (frag_file) {
-                        msg += std::string(" (file '") + frag_file + "')";
+                if (use_stream_size_validation && frag_file != nullptr) {
+                    // O(1) truncation check using stream length instead of reading the final
+                    // sector at EOF (avoids triggering unnecessary remote read-ahead fetches).
+                    GObjectPtr<MirageStream> stream(
+                        mirage_context_create_input_stream(impl_->context, frag_file, &frag_error));
+                    if (!stream) {
+                        std::string msg = "Failed to inspect stream for track " +
+                                          std::to_string(track_info.number) + " in '" + path_str + "'";
+                        if (frag_error) {
+                            msg += std::string(": ") + frag_error->message;
+                            g_error_free(frag_error);
+                        }
+                        throw DiscSourceError(DiscSourceErrorKind::CorruptImage, msg);
                     }
-                    if (frag_error) {
-                        msg += std::string(": ") + frag_error->message;
-                        g_error_free(frag_error);
+                    const goffset saved_pos = mirage_stream_tell(stream.get());
+                    if (!mirage_stream_seek(stream.get(), 0, G_SEEK_END, &frag_error)) {
+                        std::string msg = "Failed to query stream size for track " +
+                                          std::to_string(track_info.number) + " in '" + path_str + "'";
+                        if (frag_error) {
+                            msg += std::string(": ") + frag_error->message;
+                            g_error_free(frag_error);
+                        }
+                        throw DiscSourceError(DiscSourceErrorKind::CorruptImage, msg);
                     }
-                    throw DiscSourceError(DiscSourceErrorKind::CorruptImage, msg);
+                    const goffset stream_end = mirage_stream_tell(stream.get());
+                    (void)mirage_stream_seek(stream.get(), saved_pos, G_SEEK_SET, nullptr);
+
+                    const guint64 main_offset = mirage_fragment_main_data_get_offset(frag.get());
+                    const guint64 required_end =
+                        main_offset +
+                        static_cast<guint64>(frag_len) * static_cast<guint64>(main_size);
+                    if (stream_end < 0 || static_cast<guint64>(stream_end) < required_end) {
+                        throw DiscSourceError(
+                            DiscSourceErrorKind::CorruptImage,
+                            "Truncated audio stream for track " +
+                                std::to_string(track_info.number) + " in '" + path_str +
+                                "' (file '" + frag_file + "')");
+                    }
+                } else {
+                    const gint read_last = mirage_fragment_read_main_data_fast(
+                        frag.get(),
+                        frag_len - 1,
+                        probe_buffer.data(),
+                        static_cast<gint>(AudioFormat::kBytesPerSector),
+                        &frag_error);
+                    if (read_last != static_cast<gint>(AudioFormat::kBytesPerSector)) {
+                        std::string msg = "Truncated or unreadable audio data file for track " +
+                                          std::to_string(track_info.number) + " in '" + path_str + "'";
+                        if (frag_file) {
+                            msg += std::string(" (file '") + frag_file + "')";
+                        }
+                        if (frag_error) {
+                            msg += std::string(": ") + frag_error->message;
+                            g_error_free(frag_error);
+                        }
+                        throw DiscSourceError(DiscSourceErrorKind::CorruptImage, msg);
+                    }
                 }
             }
         }

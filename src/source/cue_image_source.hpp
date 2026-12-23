@@ -2,15 +2,20 @@
 
 #include "source/cue_parser.hpp"
 #include "source/disc_source.hpp"
+#include "source/local_file_stream.hpp"
 
 #include <filesystem>
 #include <span>
+#include <string>
 
 namespace mycds {
 
 class CueImageSource final : public DiscSource {
 public:
     explicit CueImageSource(const std::filesystem::path& cue_path);
+    CueImageSource(
+        std::string descriptor_logical_name,
+        LibraryStreamOpener stream_opener);
     ~CueImageSource() override = default;
 
     std::string getSourceKind() const override;

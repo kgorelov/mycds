@@ -10,6 +10,7 @@ find_package(PkgConfig REQUIRED)
 # 1. libcdio and libcurl
 pkg_check_modules(LIBCDIO REQUIRED IMPORTED_TARGET libcdio)
 pkg_check_modules(LIBCURL REQUIRED IMPORTED_TARGET libcurl)
+pkg_check_modules(SNDFILE QUIET IMPORTED_TARGET sndfile)
 
 # 2. libMirage (from external/cdemu/libmirage submodule)
 list(APPEND CMAKE_MODULE_PATH
@@ -109,6 +110,8 @@ add_library(mycds_core STATIC
     src/playback/playback_controller.cpp
     src/source/cue_parser.cpp
     src/source/cue_image_source.cpp
+    src/source/local_file_stream.cpp
+    src/source/mirage_library_stream.cpp
     src/source/toc_image_source.cpp
     src/source/image_source.cpp
     src/source/physical_cd_source.cpp
@@ -254,6 +257,24 @@ if(GTest_FOUND)
         GTest::gtest_main
     )
     add_test(NAME library_phase2_tests COMMAND library_phase2_tests)
+
+    add_executable(library_phase3_tests
+        tests/library_phase3_tests.cpp
+    )
+    target_compile_options(library_phase3_tests PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+    )
+    target_link_libraries(library_phase3_tests PRIVATE
+        mycds_core
+        GTest::gtest_main
+    )
+    if(TARGET PkgConfig::SNDFILE)
+        target_compile_definitions(library_phase3_tests PRIVATE MYCDS_HAVE_SNDFILE=1)
+        target_link_libraries(library_phase3_tests PRIVATE PkgConfig::SNDFILE)
+    endif()
+    add_test(NAME library_phase3_tests COMMAND library_phase3_tests)
 
     add_executable(address_conversion_tests
         tests/address_conversion_tests.cpp

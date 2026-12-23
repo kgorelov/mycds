@@ -163,6 +163,7 @@ struct RawCueTrack {
 struct RawCueFileGroup {
     std::string rawFilename{};
     std::filesystem::path resolvedPath{};
+    std::shared_ptr<library::ILibraryRandomAccessStream> stream{};
     CueFileType fileType{CueFileType::Binary};
     bool swapAudioBytes{false};
     int lineNumber{};
@@ -258,10 +259,11 @@ void throw_cue_error(const std::string& label, int line_number, const std::strin
 
 } // namespace
 
-ParsedCueSheet parse_cue_stream(
+ParsedCueSheet parse_cue_stream_impl(
     std::istream& input,
     const std::filesystem::path& base_dir,
-    const std::string& source_path_label) {
+    const std::string& source_path_label,
+    const LibraryStreamOpener* stream_opener) {
     DiscMetadata disc_metadata{};
     std::vector<RawCueFileGroup> file_groups;
     std::vector<RawCueTrack> raw_tracks;
@@ -417,14 +419,29 @@ ParsedCueSheet parse_cue_stream(
                         "' (only BINARY and MOTOROLA raw image files are supported)");
             }
 
-            const std::filesystem::path resolved = resolve_data_file_path(base_dir, filename);
-            const bool swap_bytes =
-                (ftype == CueFileType::Motorola) ||
-                (ftype == CueFileType::Binary && is_cdrdao_big_endian_bin(base_dir, resolved));
+            std::filesystem::path resolved;
+            std::shared_ptr<library::ILibraryRandomAccessStream> opened_stream;
+            bool swap_bytes = (ftype == CueFileType::Motorola);
+            if (stream_opener != nullptr && *stream_opener) {
+                resolved = std::filesystem::path(filename);
+                opened_stream = (*stream_opener)(filename);
+                if (!opened_stream) {
+                    throw_cue_error(
+                        source_path_label,
+                        line_number,
+                        "Virtual stream opener returned null for data file: '" + filename + "'");
+                }
+            } else {
+                resolved = resolve_data_file_path(base_dir, filename);
+                swap_bytes =
+                    (ftype == CueFileType::Motorola) ||
+                    (ftype == CueFileType::Binary && is_cdrdao_big_endian_bin(base_dir, resolved));
+            }
 
             file_groups.push_back(RawCueFileGroup{
                 .rawFilename = filename,
                 .resolvedPath = resolved,
+                .stream = std::move(opened_stream),
                 .fileType = ftype,
                 .swapAudioBytes = swap_bytes,
                 .lineNumber = line_number,
@@ -707,24 +724,35 @@ ParsedCueSheet parse_cue_stream(
             ++group_end;
         }
 
-        std::error_code ec;
-        if (!std::filesystem::exists(fg.resolvedPath, ec) ||
-            !std::filesystem::is_regular_file(fg.resolvedPath, ec)) {
-            throw_cue_error(
-                source_path_label,
-                fg.lineNumber,
-                "Referenced binary image file not found: '" + fg.resolvedPath.string() + "'");
-        }
+        std::uint64_t file_size = 0;
+        if (fg.stream) {
+            file_size = fg.stream->size();
+            if (file_size == 0) {
+                throw_cue_error(
+                    source_path_label,
+                    fg.lineNumber,
+                    "Referenced virtual image file is empty: '" + fg.rawFilename + "'");
+            }
+        } else {
+            std::error_code ec;
+            if (!std::filesystem::exists(fg.resolvedPath, ec) ||
+                !std::filesystem::is_regular_file(fg.resolvedPath, ec)) {
+                throw_cue_error(
+                    source_path_label,
+                    fg.lineNumber,
+                    "Referenced binary image file not found: '" + fg.resolvedPath.string() + "'");
+            }
 
-        const std::uintmax_t file_size_u = std::filesystem::file_size(fg.resolvedPath, ec);
-        if (ec || file_size_u == 0) {
-            throw_cue_error(
-                source_path_label,
-                fg.lineNumber,
-                "Referenced binary image file is empty or unreadable: '" +
-                    fg.resolvedPath.string() + "'");
+            const std::uintmax_t file_size_u = std::filesystem::file_size(fg.resolvedPath, ec);
+            if (ec || file_size_u == 0) {
+                throw_cue_error(
+                    source_path_label,
+                    fg.lineNumber,
+                    "Referenced binary image file is empty or unreadable: '" +
+                        fg.resolvedPath.string() + "'");
+            }
+            file_size = static_cast<std::uint64_t>(file_size_u);
         }
-        const std::uint64_t file_size = static_cast<std::uint64_t>(file_size_u);
 
         // Determine each track's starting file sector within this FILE group
         std::vector<std::int64_t> first_file_sectors(group_end - trk_idx, 0);
@@ -885,6 +913,7 @@ ParsedCueSheet parse_cue_stream(
             storage.trackType = rtrk.type;
             storage.modeString = rtrk.modeString;
             storage.filePath = fg.resolvedPath;
+            storage.stream = fg.stream;
             storage.fileType = fg.fileType;
             storage.swapAudioBytes = fg.swapAudioBytes;
             storage.sectorByteSize = rtrk.sectorByteSize;
@@ -924,6 +953,50 @@ ParsedCueSheet parse_cue_stream(
     result.layout.discInfo.rawEndSector = result.layout.discInfo.endLba;
 
     return result;
+}
+
+ParsedCueSheet parse_cue_stream(
+    std::istream& input,
+    const std::filesystem::path& base_dir,
+    const std::string& source_path_label) {
+    return parse_cue_stream_impl(input, base_dir, source_path_label, nullptr);
+}
+
+ParsedCueSheet parse_cue_stream_with_opener(
+    std::istream& input,
+    const std::string& source_path_label,
+    const LibraryStreamOpener& stream_opener) {
+    return parse_cue_stream_impl(input, {}, source_path_label, &stream_opener);
+}
+
+ParsedCueSheet parse_cue_from_stream_opener(
+    std::string_view cue_logical_name,
+    const LibraryStreamOpener& stream_opener) {
+    if (!stream_opener) {
+        throw std::runtime_error("LibraryStreamOpener is null");
+    }
+    auto cue_stream = stream_opener(cue_logical_name);
+    if (!cue_stream) {
+        throw std::runtime_error(
+            "Cannot open virtual CUE descriptor: '" + std::string(cue_logical_name) + "'");
+    }
+    const std::uint64_t total_size = cue_stream->size();
+    std::string content(static_cast<std::size_t>(total_size), '\0');
+    std::uint64_t offset = 0;
+    while (offset < total_size) {
+        const std::size_t n = cue_stream->readAt(
+            offset,
+            std::span<std::byte>(
+                reinterpret_cast<std::byte*>(content.data()) + static_cast<std::size_t>(offset),
+                static_cast<std::size_t>(total_size - offset)));
+        if (n == 0) {
+            content.resize(static_cast<std::size_t>(offset));
+            break;
+        }
+        offset += static_cast<std::uint64_t>(n);
+    }
+    std::istringstream iss(content);
+    return parse_cue_stream_with_opener(iss, std::string(cue_logical_name), stream_opener);
 }
 
 ParsedCueSheet parse_cue_file(const std::filesystem::path& cue_path) {

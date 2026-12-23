@@ -34,10 +34,38 @@ std::unique_ptr<DiscSource> create_image_delegate(const std::filesystem::path& i
             "' for '" + image_path.string() + "' (expected .cue or .toc)");
 }
 
+std::unique_ptr<DiscSource> create_virtual_image_delegate(
+    std::string descriptor_logical_name,
+    LibraryStreamOpener stream_opener) {
+    const std::string ext =
+        to_lower_ascii(std::filesystem::path(descriptor_logical_name).extension().string());
+    if (ext == ".cue") {
+        return std::make_unique<CueImageSource>(
+            std::move(descriptor_logical_name),
+            std::move(stream_opener));
+    }
+    if (ext == ".toc") {
+        return std::make_unique<TocImageSource>(
+            std::move(descriptor_logical_name),
+            std::move(stream_opener));
+    }
+    throw DiscSourceError(
+        DiscSourceErrorKind::UnsupportedLayout,
+        "Unsupported virtual image descriptor format '" + ext +
+            "' for '" + descriptor_logical_name + "' (expected .cue or .toc)");
+}
+
 } // namespace
 
 ImageSource::ImageSource(const std::filesystem::path& image_path)
     : delegate_(create_image_delegate(image_path)) {}
+
+ImageSource::ImageSource(
+    std::string descriptor_logical_name,
+    LibraryStreamOpener stream_opener)
+    : delegate_(create_virtual_image_delegate(
+          std::move(descriptor_logical_name),
+          std::move(stream_opener))) {}
 
 std::string ImageSource::getSourceKind() const {
     return delegate_->getSourceKind();
@@ -82,6 +110,14 @@ std::size_t ImageSource::readAudioSectors(
 
 std::unique_ptr<DiscSource> open_image_source(const std::string& image_path) {
     return std::make_unique<ImageSource>(std::filesystem::path(image_path));
+}
+
+std::unique_ptr<DiscSource> open_image_source(
+    std::string descriptor_logical_name,
+    LibraryStreamOpener stream_opener) {
+    return std::make_unique<ImageSource>(
+        std::move(descriptor_logical_name),
+        std::move(stream_opener));
 }
 
 } // namespace mycds

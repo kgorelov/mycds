@@ -1,10 +1,11 @@
 #include "source/cue_image_source.hpp"
 
 #include "domain/audio_format.hpp"
+#include "source/local_file_stream.hpp"
 
 #include <algorithm>
 #include <cstring>
-#include <fstream>
+#include <map>
 #include <stdexcept>
 #include <utility>
 
@@ -14,7 +15,39 @@ namespace {
 
 ParsedCueSheet parse_cue_file_or_throw_source_error(const std::filesystem::path& cue_path) {
     try {
-        return parse_cue_file(cue_path);
+        ParsedCueSheet parsed = parse_cue_file(cue_path);
+        // Open one persistent POSIX pread()-backed stream per distinct backing file,
+        // eliminating per-chunk std::ifstream open/close overhead during playback.
+        std::map<std::filesystem::path, std::shared_ptr<library::ILibraryRandomAccessStream>> cache;
+        for (auto& storage : parsed.trackStorages) {
+            if (storage.fileBackedLength <= 0 || storage.stream) {
+                continue;
+            }
+            auto it = cache.find(storage.filePath);
+            if (it == cache.end()) {
+                auto stream = std::make_shared<LocalFileRandomAccessStream>(storage.filePath);
+                it = cache.emplace(storage.filePath, std::move(stream)).first;
+            }
+            storage.stream = it->second;
+        }
+        return parsed;
+    } catch (const DiscSourceError&) {
+        throw;
+    } catch (const std::exception& ex) {
+        throw DiscSourceError(DiscSourceErrorKind::CorruptImage, ex.what());
+    }
+}
+
+ParsedCueSheet parse_cue_virtual_or_throw_source_error(
+    const std::string& cue_logical_name,
+    const LibraryStreamOpener& stream_opener) {
+    if (!stream_opener) {
+        throw DiscSourceError(
+            DiscSourceErrorKind::OpenFailed,
+            "CueImageSource requires a non-null LibraryStreamOpener");
+    }
+    try {
+        return parse_cue_from_stream_opener(cue_logical_name, stream_opener);
     } catch (const DiscSourceError&) {
         throw;
     } catch (const std::exception& ex) {
@@ -26,6 +59,11 @@ ParsedCueSheet parse_cue_file_or_throw_source_error(const std::filesystem::path&
 
 CueImageSource::CueImageSource(const std::filesystem::path& cue_path)
     : parsed_(parse_cue_file_or_throw_source_error(cue_path)) {}
+
+CueImageSource::CueImageSource(
+    std::string descriptor_logical_name,
+    LibraryStreamOpener stream_opener)
+    : parsed_(parse_cue_virtual_or_throw_source_error(descriptor_logical_name, stream_opener)) {}
 
 std::string CueImageSource::getSourceKind() const {
     return parsed_.layout.sourceKind;
@@ -128,27 +166,34 @@ std::size_t CueImageSource::readAudioSectors(
             const std::size_t bytes_to_read =
                 static_cast<std::size_t>(run) * AudioFormat::kBytesPerSector;
 
-            std::ifstream bin_in(found_storage->filePath, std::ios::binary);
-            if (!bin_in) {
+            if (!found_storage->stream) {
                 throw DiscSourceError(
                     DiscSourceErrorKind::ReadFailed,
-                    "Failed to open binary image file: '" +
+                    "No open backing stream for image file '" +
                         found_storage->filePath.string() + "'");
             }
-            bin_in.seekg(static_cast<std::streamoff>(byte_pos), std::ios::beg);
-            if (!bin_in) {
+
+            std::size_t total_read = 0;
+            try {
+                while (total_read < bytes_to_read) {
+                    const std::size_t n = found_storage->stream->readAt(
+                        byte_pos + static_cast<std::uint64_t>(total_read),
+                        destination.subspan(out_byte_offset + total_read, bytes_to_read - total_read));
+                    if (n == 0) {
+                        break;
+                    }
+                    total_read += n;
+                }
+            } catch (const std::exception& ex) {
                 throw DiscSourceError(
                     DiscSourceErrorKind::ReadFailed,
-                    "Failed to seek to byte offset " + std::to_string(byte_pos) +
-                        " in '" + found_storage->filePath.string() + "'");
+                    "Read failed on image file '" + found_storage->filePath.string() +
+                        "' at LBA " + std::to_string(cursor_lba) + ": " + ex.what());
             }
-            bin_in.read(
-                reinterpret_cast<char*>(destination.data() + out_byte_offset),
-                static_cast<std::streamsize>(bytes_to_read));
-            if (static_cast<std::size_t>(bin_in.gcount()) != bytes_to_read) {
+            if (total_read != bytes_to_read) {
                 throw DiscSourceError(
                     DiscSourceErrorKind::ReadFailed,
-                    "Short read from binary image file '" +
+                    "Short read from image file '" +
                         found_storage->filePath.string() + "' at LBA " +
                         std::to_string(cursor_lba));
             }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "source/disc_source.hpp"
+#include "source/local_file_stream.hpp"
 
 #include <filesystem>
 #include <memory>
@@ -9,10 +10,14 @@
 
 namespace mycds {
 
-// Unified disc-image adapter supporting BIN/TOC (via libMirage) and BIN/CUE images.
+// Unified disc-image adapter supporting BIN/TOC (via libMirage) and BIN/CUE images
+// from either local filesystem paths or virtual ILibraryRandomAccessStream providers.
 class ImageSource final : public DiscSource {
 public:
     explicit ImageSource(const std::filesystem::path& image_path);
+    ImageSource(
+        std::string descriptor_logical_name,
+        LibraryStreamOpener stream_opener);
     ~ImageSource() override = default;
 
     ImageSource(const ImageSource&) = delete;
@@ -43,5 +48,9 @@ public:
 private:
     std::unique_ptr<DiscSource> delegate_;
 };
+
+std::unique_ptr<DiscSource> open_image_source(
+    std::string descriptor_logical_name,
+    LibraryStreamOpener stream_opener);
 
 } // namespace mycds

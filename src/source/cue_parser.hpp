@@ -3,11 +3,15 @@
 #include "domain/disc_info.hpp"
 #include "domain/disc_metadata.hpp"
 #include "domain/track_info.hpp"
+#include "library/random_access_stream.hpp"
+#include "source/local_file_stream.hpp"
 
 #include <cstdint>
 #include <filesystem>
 #include <istream>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace mycds {
@@ -22,6 +26,7 @@ struct CueTrackStorage {
     TrackType trackType{TrackType::Unknown};
     std::string modeString{};
     std::filesystem::path filePath{};
+    std::shared_ptr<library::ILibraryRandomAccessStream> stream{};
     CueFileType fileType{CueFileType::Binary};
     bool swapAudioBytes{false};
     std::uint32_t sectorByteSize{2352};
@@ -48,5 +53,14 @@ ParsedCueSheet parse_cue_stream(
     std::istream& input,
     const std::filesystem::path& base_dir,
     const std::string& source_path_label = "<stream>");
+
+ParsedCueSheet parse_cue_stream_with_opener(
+    std::istream& input,
+    const std::string& source_path_label,
+    const LibraryStreamOpener& stream_opener);
+
+ParsedCueSheet parse_cue_from_stream_opener(
+    std::string_view cue_logical_name,
+    const LibraryStreamOpener& stream_opener);
 
 } // namespace mycds
