@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "gui/artwork_texture_cache.h"
 #include "gui/cd_display_model.h"
 #include "gui/eject_menu_state.h"
 #include "library/library.hpp"
@@ -60,7 +61,9 @@ struct ImageBrowserViewState {
 
 struct LibraryScreenViewState {
     std::shared_ptr<mycds::library::ILibrary> active_library{};
+    std::unique_ptr<mycds::library::LibraryMetadataCache> active_cache{};
     LibraryCatalogState catalog{};
+    ArtworkTextureCache artwork_textures{};
     std::string active_disc_uid{};
     char search_buf[128]{};
 };

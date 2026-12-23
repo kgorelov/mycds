@@ -259,7 +259,26 @@ void RenderLibraryScreen(GuiSessionState& session, bool just_entered, const UiTh
                 const ImVec2 case_min(case_x, card_min.y);
                 const ImVec2 case_max(case_x + case_size, card_min.y + case_size);
                 const WidgetState card_state{.enabled = true, .hovered = hovered, .pressed = false, .active = is_selected};
-                DrawJewelCasePlaceholder(dl, case_min, case_max, theme, card_state);
+                CachedTextureInfo cover_tex{};
+                if (entry->hasFrontCover && state.active_library) {
+                    cover_tex = state.artwork_textures.get_or_load(
+                        state.active_library.get(),
+                        state.active_cache.get(),
+                        entry->discUid,
+                        mycds::library::ArtworkRole::FrontCover,
+                        0,
+                        mycds::library::ArtworkVariant::ThumbnailSmall);
+                }
+                if (cover_tex.valid()) {
+                    dl->AddRectFilled(case_min, case_max, theme.content.cover_bg, 4.0f);
+                    DrawCoverTextureFit(dl, cover_tex, case_min, case_max, 4.0f);
+                    const ImU32 border_col = is_selected
+                        ? ImGui::ColorConvertFloat4ToU32(theme.content.text_accent)
+                        : (hovered ? theme.content.card_title : theme.content.cover_border);
+                    dl->AddRect(case_min, case_max, border_col, 4.0f, 0, is_selected ? 2.2f : 1.2f);
+                } else {
+                    DrawJewelCasePlaceholder(dl, case_min, case_max, theme, card_state);
+                }
 
                 const ImVec2 text_clip_min(card_min.x, case_max.y + 5.0f);
                 const ImVec2 text_clip_max(card_max.x, card_max.y);

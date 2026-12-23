@@ -11,6 +11,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBCDIO REQUIRED IMPORTED_TARGET libcdio)
 pkg_check_modules(LIBCURL REQUIRED IMPORTED_TARGET libcurl)
 pkg_check_modules(SNDFILE QUIET IMPORTED_TARGET sndfile)
+pkg_check_modules(GDK_PIXBUF QUIET IMPORTED_TARGET gdk-pixbuf-2.0)
 
 # 2. libMirage (from external/cdemu/libmirage submodule)
 list(APPEND CMAKE_MODULE_PATH
@@ -99,8 +100,10 @@ add_library(mycds_core STATIC
     src/cli/command_loop.cpp
     src/inspect.cpp
     src/library/disc_identity.cpp
+    src/library/image_codec.cpp
     src/library/library_json.cpp
     src/library/library_metadata_cache.cpp
+    src/library/local_library.cpp
     src/library/mock_library.cpp
     src/metadata/cddb_disc_id.cpp
     src/metadata/cddb_provider.cpp
@@ -144,6 +147,11 @@ if(TARGET PkgConfig::SNDFILE)
     target_link_libraries(mycds_core PUBLIC PkgConfig::SNDFILE)
 endif()
 
+if(TARGET PkgConfig::GDK_PIXBUF)
+    target_compile_definitions(mycds_core PUBLIC MYCDS_HAVE_GDK_PIXBUF=1)
+    target_link_libraries(mycds_core PUBLIC PkgConfig::GDK_PIXBUF)
+endif()
+
 # 5. Main executable
 add_executable(cdplayer
     src/main.cpp
@@ -165,6 +173,7 @@ add_executable(mycds
     src/gui/app/gui_application.cpp
     src/gui/app/input_shortcuts.cpp
     src/gui/artwork_draw.cpp
+    src/gui/artwork_texture_cache.cpp
     src/gui/cd_brushed_metal.cpp
     src/gui/cd_controls_widget.cpp
     src/gui/cd_cover_widget.cpp
@@ -281,6 +290,20 @@ if(GTest_FOUND)
         target_link_libraries(library_phase3_tests PRIVATE PkgConfig::SNDFILE)
     endif()
     add_test(NAME library_phase3_tests COMMAND library_phase3_tests)
+
+    add_executable(library_phase4_tests
+        tests/library_phase4_tests.cpp
+    )
+    target_compile_options(library_phase4_tests PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+    )
+    target_link_libraries(library_phase4_tests PRIVATE
+        mycds_core
+        GTest::gtest_main
+    )
+    add_test(NAME library_phase4_tests COMMAND library_phase4_tests)
 
     add_executable(address_conversion_tests
         tests/address_conversion_tests.cpp
@@ -431,6 +454,7 @@ if(GTest_FOUND)
     add_executable(ui_engine_tests
         tests/ui_engine_tests.cpp
         src/gui/artwork_draw.cpp
+        src/gui/artwork_texture_cache.cpp
         src/gui/cd_brushed_metal.cpp
         src/gui/cd_controls_widget.cpp
         src/gui/cd_cover_widget.cpp
@@ -475,6 +499,7 @@ if(GTest_FOUND)
     add_executable(cd_controls_widget_tests
         tests/cd_controls_widget_tests.cpp
         src/gui/artwork_draw.cpp
+        src/gui/artwork_texture_cache.cpp
         src/gui/cd_controls_widget.cpp
         src/gui/cd_cover_widget.cpp
         src/gui/cd_display_widget.cpp

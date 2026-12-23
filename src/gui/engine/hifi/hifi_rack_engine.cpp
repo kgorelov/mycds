@@ -133,7 +133,22 @@ void HiFiRackEngine::render(GuiSessionState& state, const UiFrameContext& frame)
 
         if (plan.show_cover) {
             ImGui::SetCursorScreenPos(ImVec2(plan.cover_rect.x, plan.cover_rect.y));
-            RenderCdCoverWidget(state.model, ImVec2(plan.cover_rect.width, plan.cover_rect.height));
+            CachedTextureInfo cover_tex{};
+            if (state.library_screen.active_library && !state.library_screen.active_disc_uid.empty()) {
+                cover_tex = state.library_screen.artwork_textures.get_or_load(
+                    state.library_screen.active_library.get(),
+                    state.library_screen.active_cache.get(),
+                    state.library_screen.active_disc_uid,
+                    mycds::library::ArtworkRole::FrontCover,
+                    0,
+                    mycds::library::ArtworkVariant::ThumbnailMedium);
+            }
+            RenderCdCoverWidget(
+                state.model,
+                ImVec2(plan.cover_rect.width, plan.cover_rect.height),
+                cover_tex.texture_id,
+                cover_tex.width,
+                cover_tex.height);
         }
         if (plan.show_playlist) {
             ImGui::SetCursorScreenPos(ImVec2(plan.playlist_rect.x, plan.playlist_rect.y));

@@ -5,12 +5,14 @@
 #include <string>
 
 #include "artwork_draw.h"
+#include "artwork_texture_cache.h"
 #include "cd_brushed_metal.h"
 #include "cd_ui_style.h"
 
 namespace mycds::gui {
 
-void RenderCdCoverWidget(CdDisplayModel& model, const ImVec2& size) {
+void RenderCdCoverWidget(CdDisplayModel& model, const ImVec2& size, ImTextureID cover_texture,
+                         std::uint32_t tex_width, std::uint32_t tex_height) {
     const UiTheme& theme = GetActiveUiTheme();
     const auto& content = theme.content;
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
@@ -42,11 +44,19 @@ void RenderCdCoverWidget(CdDisplayModel& model, const ImVec2& size) {
     const ImVec2 art_max(art_x + art_size, art_min.y + art_size);
 
     draw_list->AddRectFilled(art_min, art_max, content.cover_bg, 4.0f);
+    if (cover_texture != 0 && tex_width > 0 && tex_height > 0) {
+        DrawCoverTextureFit(
+            draw_list,
+            CachedTextureInfo{cover_texture, tex_width, tex_height},
+            art_min,
+            art_max,
+            4.0f);
+    } else {
+        const float disc_r = std::max(22.0f, art_size * 0.36f);
+        const ImVec2 disc_center(art_min.x + art_size * 0.5f, art_min.y + art_size * 0.5f);
+        DrawStylizedOpticalDisc(draw_list, disc_center, disc_r, theme, WidgetState{}, false);
+    }
     draw_list->AddRect(art_min, art_max, content.cover_border, 4.0f, 0, 1.4f);
-
-    const float disc_r = std::max(22.0f, art_size * 0.36f);
-    const ImVec2 disc_center(art_min.x + art_size * 0.5f, art_min.y + art_size * 0.5f);
-    DrawStylizedOpticalDisc(draw_list, disc_center, disc_r, theme, WidgetState{}, false);
 
     // Compact 2-line album info footer underneath the cover
     const float footer_w = std::max(100.0f, panel_w - 2.0f * kPadX);

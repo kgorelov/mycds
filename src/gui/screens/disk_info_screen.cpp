@@ -71,11 +71,25 @@ void RenderDiskInfoScreen(GuiSessionState& session, const UiTheme& theme) {
         const auto& content = theme.content;
 
         draw_list->AddRectFilled(art_min, art_max, content.cover_bg, 4.0f);
-        draw_list->AddRect(art_min, art_max, content.cover_border, 4.0f, 0, 1.5f);
 
-        const float disc_radius = std::max(36.0f, art_size * 0.34f);
-        const ImVec2 disc_center(art_min.x + art_size * 0.5f, art_min.y + art_size * 0.5f);
-        DrawStylizedOpticalDisc(draw_list, disc_center, disc_radius, theme, WidgetState{}, false);
+        CachedTextureInfo art_tex{};
+        if (matched_entry != nullptr && session.library_screen.active_library) {
+            art_tex = session.library_screen.artwork_textures.get_or_load(
+                session.library_screen.active_library.get(),
+                session.library_screen.active_cache.get(),
+                matched_entry->discUid,
+                active_slot.role,
+                active_slot.index,
+                mycds::library::ArtworkVariant::ThumbnailMedium);
+        }
+        if (art_tex.valid()) {
+            DrawCoverTextureFit(draw_list, art_tex, art_min, art_max, 4.0f);
+        } else {
+            const float disc_radius = std::max(36.0f, art_size * 0.34f);
+            const ImVec2 disc_center(art_min.x + art_size * 0.5f, art_min.y + art_size * 0.5f);
+            DrawStylizedOpticalDisc(draw_list, disc_center, disc_radius, theme, WidgetState{}, false);
+        }
+        draw_list->AddRect(art_min, art_max, content.cover_border, 4.0f, 0, 1.5f);
 
         char slot_badge[64];
         std::snprintf(slot_badge, sizeof(slot_badge), "%zu / %zu: %s",
