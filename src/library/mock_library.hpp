@@ -186,6 +186,8 @@ private:
 /// Creates a MockLibrary populated with the standard MyCDs sample catalog
 /// (7 albums including Cyrillic metadata, editorial articles, artwork slot
 /// descriptors, and a sample playlist).
-[[nodiscard]] std::shared_ptr<MockLibrary> create_default_mock_library();
+[[nodiscard]] std::shared_ptr<MockLibrary> create_default_mock_library(
+    std::string library_id = "00000000-0000-4000-8000-000000000001",
+    std::string display_name = "Sample Mock Library");
 
 } // namespace mycds::library

@@ -37,6 +37,15 @@ void GuiSessionState::set_active_library(
 
 void GuiSessionState::select_managed_library(std::string_view library_id) {
     library_screen.manager.refreshOnlineStatus();
+    if (library_id.empty()) {
+        library_screen.selected_library_id.clear();
+        library_screen.active_library.reset();
+        library_screen.active_cache.reset();
+        library_screen.catalog.load_from_snapshot(mycds::library::LibraryCacheSnapshot{});
+        library_screen.playlists.clear();
+        disk_info_screen.info.sync_from_entry(nullptr);
+        return;
+    }
     if (library_id == "__all__") {
         library_screen.selected_library_id = "__all__";
         library_screen.active_library.reset();
@@ -72,35 +81,61 @@ void GuiSessionState::select_managed_library(std::string_view library_id) {
 }
 
 void GuiSessionState::load_configured_libraries_from_settings(const AppSettings& settings) {
-    for (const auto& cfg : settings.libraries) {
-        if (cfg.path.empty()) continue;
-        try {
-            (void)library_screen.manager.addOrOpenLocalLibrary(
-                cfg.path, cfg.display_name, false, cfg.library_id, cfg.enabled);
-        } catch (...) {
-            // Keep startup resilient if a configured path cannot be opened.
+    if (settings.libraries.has_value()) {
+        library_screen.manager.clear();
+        for (const auto& cfg : *settings.libraries) {
+            try {
+                if (cfg.type == mycds::library::LibraryType::Mock) {
+                    (void)library_screen.manager.addMockLibrary(
+                        cfg.display_name, cfg.library_id, cfg.enabled);
+                } else if (!cfg.path.empty()) {
+                    (void)library_screen.manager.addOrOpenLocalLibrary(
+                        cfg.path, cfg.display_name, false, cfg.library_id, cfg.enabled);
+                }
+            } catch (...) {
+                // Keep startup resilient if a configured library cannot be opened.
+            }
         }
     }
     if (!settings.active_library_id.empty()) {
         if (settings.active_library_id == "__all__") {
             select_managed_library("__all__");
-        } else if (const auto* m = library_screen.manager.findById(settings.active_library_id);
-                   m != nullptr && m->config.enabled) {
+            return;
+        }
+        if (const auto* m = library_screen.manager.findById(settings.active_library_id);
+            m != nullptr && m->config.enabled) {
             select_managed_library(settings.active_library_id);
+            return;
         }
     }
+
+    const auto* current = library_screen.manager.findById(library_screen.selected_library_id);
+    if (current != nullptr && current->config.enabled) {
+        return;
+    }
+    for (const auto& m : library_screen.manager.libraries()) {
+        if (m.config.enabled) {
+            select_managed_library(m.config.libraryId);
+            return;
+        }
+    }
+    select_managed_library("");
 }
 
 void GuiSessionState::sync_configured_libraries_to_settings(AppSettings& settings) const {
-    settings.libraries.clear();
-    for (const auto& cfg : library_screen.manager.exportConfigs()) {
-        settings.libraries.push_back(ConfiguredLibrary{
+    std::vector<ConfiguredLibrary> list;
+    const auto configs = library_screen.manager.exportConfigs();
+    list.reserve(configs.size());
+    for (const auto& cfg : configs) {
+        list.push_back(ConfiguredLibrary{
             .library_id = cfg.libraryId,
+            .type = cfg.type,
             .path = cfg.path,
             .display_name = cfg.displayName,
             .enabled = cfg.enabled,
         });
     }
+    settings.libraries = std::move(list);
     settings.active_library_id = library_screen.selected_library_id;
 }
 

@@ -172,7 +172,8 @@ void RenderLibraryScreen(GuiSessionState& session, bool just_entered, const UiTh
         save_app_settings(default_settings_path(), settings);
     }
 
-    if (!library.library_online() && state.selected_library_id != "__all__") {
+    if (!library.library_online() && !state.selected_library_id.empty() &&
+        state.selected_library_id != "__all__") {
         ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.25f, 1.0f), "Offline (showing cached metadata)");
     }
 
@@ -266,7 +267,11 @@ void RenderLibraryScreen(GuiSessionState& session, bool just_entered, const UiTh
                       ImGuiWindowFlags_NoNavInputs);
     {
         if (matches.empty()) {
-            ImGui::TextDisabled("No albums match your search/filter criteria.");
+            if (enabled_lib_count == 0) {
+                ImGui::TextDisabled("No libraries are enabled. Enable or add a library in Settings.");
+            } else {
+                ImGui::TextDisabled("No albums match your search/filter criteria.");
+            }
         } else if (is_cover_view) {
             const float avail_grid_w = std::max(kMinCardW, ImGui::GetContentRegionAvail().x - 2.0f * kGridPadX);
             const int cover_cols = std::max(

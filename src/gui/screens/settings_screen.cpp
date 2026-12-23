@@ -264,7 +264,7 @@ void open_edit_library_dialog(GuiSessionState& session, const mycds::library::Ma
     dlg.request_open_confirm_create = false;
     dlg.editing_library_id = entry.config.libraryId;
     dlg.original_path = entry.config.path;
-    dlg.library_type_idx = 0;
+    dlg.library_type_idx = entry.isMock ? 1 : 0;
     std::snprintf(dlg.name_buf, sizeof(dlg.name_buf), "%s", entry.config.displayName.c_str());
     std::snprintf(dlg.path_buf, sizeof(dlg.path_buf), "%s", entry.config.path.c_str());
     dlg.enabled = entry.config.enabled;
@@ -281,6 +281,35 @@ void open_edit_library_dialog(GuiSessionState& session, const mycds::library::Ma
     dlg.synced_dir = dlg.browser.current_dir();
 }
 
+void refresh_active_library_after_change(
+    GuiSessionState& session,
+    std::string_view changed_id,
+    bool now_enabled) {
+    auto& manager = session.library_screen.manager;
+    const std::string& active_id = session.library_screen.selected_library_id;
+    if (active_id == "__all__") {
+        session.select_managed_library("__all__");
+        return;
+    }
+    if (active_id == changed_id) {
+        if (now_enabled) {
+            session.select_managed_library(changed_id);
+            return;
+        }
+        for (const auto& m : manager.libraries()) {
+            if (m.config.enabled) {
+                session.select_managed_library(m.config.libraryId);
+                return;
+            }
+        }
+        session.select_managed_library("");
+        return;
+    }
+    if (now_enabled && active_id.empty()) {
+        session.select_managed_library(changed_id);
+    }
+}
+
 void commit_library_dialog(
     GuiSessionState& session,
     AppSettings& settings,
@@ -289,16 +318,59 @@ void commit_library_dialog(
     auto& state = session.settings_screen;
     auto& dlg = state.library_dialog;
     auto& manager = session.library_screen.manager;
-    const std::filesystem::path target_path(dlg.path_buf);
+    const bool is_mock_type = (dlg.library_type_idx == 1);
 
     try {
-        if (dlg.is_edit_mode) {
-            const bool path_unchanged = (target_path.string() == dlg.original_path);
-            if (path_unchanged) {
+        if (is_mock_type) {
+            if (dlg.is_edit_mode) {
                 manager.renameLibrary(dlg.editing_library_id, dlg.name_buf);
                 manager.setLibraryEnabled(dlg.editing_library_id, dlg.enabled);
                 state.selected_library_id = dlg.editing_library_id;
+                refresh_active_library_after_change(session, dlg.editing_library_id, dlg.enabled);
                 state.status_message = "Updated library settings.";
+            } else {
+                auto& entry = manager.addMockLibrary(dlg.name_buf, {}, dlg.enabled);
+                state.selected_library_id = entry.config.libraryId;
+                refresh_active_library_after_change(session, entry.config.libraryId, entry.config.enabled);
+                state.status_message = "Added library: " + entry.config.displayName;
+            }
+        } else {
+            const std::filesystem::path target_path(dlg.path_buf);
+            if (dlg.is_edit_mode) {
+                const bool path_unchanged = (target_path.string() == dlg.original_path);
+                if (path_unchanged) {
+                    manager.renameLibrary(dlg.editing_library_id, dlg.name_buf);
+                    manager.setLibraryEnabled(dlg.editing_library_id, dlg.enabled);
+                    state.selected_library_id = dlg.editing_library_id;
+                    refresh_active_library_after_change(session, dlg.editing_library_id, dlg.enabled);
+                    state.status_message = "Updated library settings.";
+                } else {
+                    const auto inspection = mycds::library::inspect_local_library_path(target_path);
+                    if (inspection.status == mycds::library::LocalLibraryPathStatus::EmptyDirectory &&
+                        !create_if_empty) {
+                        dlg.request_open_confirm_create = true;
+                        return;
+                    }
+                    const bool should_create =
+                        (inspection.status == mycds::library::LocalLibraryPathStatus::EmptyDirectory &&
+                         create_if_empty);
+                    const bool was_active =
+                        (session.library_screen.selected_library_id == dlg.editing_library_id);
+                    manager.removeLibrary(dlg.editing_library_id);
+                    auto& entry = manager.addOrOpenLocalLibrary(
+                        target_path, dlg.name_buf, should_create, {}, dlg.enabled);
+                    state.selected_library_id = entry.config.libraryId;
+                    if (was_active) {
+                        if (entry.config.enabled) {
+                            session.select_managed_library(entry.config.libraryId);
+                        } else {
+                            refresh_active_library_after_change(session, dlg.editing_library_id, false);
+                        }
+                    } else {
+                        refresh_active_library_after_change(session, entry.config.libraryId, entry.config.enabled);
+                    }
+                    state.status_message = "Updated library: " + entry.config.displayName;
+                }
             } else {
                 const auto inspection = mycds::library::inspect_local_library_path(target_path);
                 if (inspection.status == mycds::library::LocalLibraryPathStatus::EmptyDirectory &&
@@ -309,34 +381,14 @@ void commit_library_dialog(
                 const bool should_create =
                     (inspection.status == mycds::library::LocalLibraryPathStatus::EmptyDirectory &&
                      create_if_empty);
-                manager.removeLibrary(dlg.editing_library_id);
                 auto& entry = manager.addOrOpenLocalLibrary(
                     target_path, dlg.name_buf, should_create, {}, dlg.enabled);
                 state.selected_library_id = entry.config.libraryId;
-                if (entry.config.enabled) {
-                    session.select_managed_library(entry.config.libraryId);
-                }
-                state.status_message = "Updated library: " + entry.config.displayName;
+                refresh_active_library_after_change(session, entry.config.libraryId, entry.config.enabled);
+                state.status_message = should_create
+                    ? ("Created library: " + entry.config.displayName)
+                    : ("Added library: " + entry.config.displayName);
             }
-        } else {
-            const auto inspection = mycds::library::inspect_local_library_path(target_path);
-            if (inspection.status == mycds::library::LocalLibraryPathStatus::EmptyDirectory &&
-                !create_if_empty) {
-                dlg.request_open_confirm_create = true;
-                return;
-            }
-            const bool should_create =
-                (inspection.status == mycds::library::LocalLibraryPathStatus::EmptyDirectory &&
-                 create_if_empty);
-            auto& entry = manager.addOrOpenLocalLibrary(
-                target_path, dlg.name_buf, should_create, {}, dlg.enabled);
-            state.selected_library_id = entry.config.libraryId;
-            if (entry.config.enabled) {
-                session.select_managed_library(entry.config.libraryId);
-            }
-            state.status_message = should_create
-                ? ("Created library: " + entry.config.displayName)
-                : ("Added library: " + entry.config.displayName);
         }
 
         session.sync_configured_libraries_to_settings(settings);
@@ -562,11 +614,11 @@ void RenderAddEditLibraryDialog(
 
     if (ImGui::BeginPopupModal(modal_title, &dlg.open, ImGuiWindowFlags_NoSavedSettings)) {
         // 1. Library Type
-        const char* type_items[] = {"Local Filesystem"};
+        const char* type_items[] = {"Local Filesystem", "Mock Library"};
         DrawBoldSettingLabel("Library Type:");
         ImGui::SetNextItemWidth(220.0f);
         ImGui::BeginDisabled(dlg.is_edit_mode);
-        ImGui::Combo("##LibDlgType", &dlg.library_type_idx, type_items, 1);
+        ImGui::Combo("##LibDlgType", &dlg.library_type_idx, type_items, 2);
         ImGui::EndDisabled();
         ImGui::Spacing();
 
@@ -578,43 +630,51 @@ void RenderAddEditLibraryDialog(
         ImGui::Checkbox("Enabled", &dlg.enabled);
         ImGui::Spacing();
 
-        // 3. Local Library Path + embedded directory browser
-        DrawBoldSettingLabel("Library Root Path:");
-        const float footer_reserve = 92.0f;
-        const float browser_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - footer_reserve - 66.0f);
-        RenderLibraryFolderBrowser(dlg, theme, browser_h);
-        ImGui::Spacing();
-
-        // 4. Live path validation
-        const std::string path_str(dlg.path_buf);
-        const bool path_unchanged_in_edit = dlg.is_edit_mode && (path_str == dlg.original_path);
-        const auto inspection = mycds::library::inspect_local_library_path(path_str);
-
+        const bool is_mock_type = (dlg.library_type_idx == 1);
         bool can_submit = false;
         ImVec4 status_col = theme.content.text_secondary;
-        std::string status_text = inspection.detail;
-        if (path_unchanged_in_edit) {
+        std::string status_text;
+
+        if (is_mock_type) {
             can_submit = true;
             status_col = theme.content.text_accent;
-            status_text = (inspection.status == mycds::library::LocalLibraryPathStatus::ExistingLibrary)
-                ? inspection.detail
-                : "Current library path unchanged (currently offline).";
+            status_text = "In-memory sample library with built-in discs and playlists.";
         } else {
-            switch (inspection.status) {
-                case mycds::library::LocalLibraryPathStatus::ExistingLibrary:
-                    can_submit = true;
-                    status_col = theme.content.text_success;
-                    break;
-                case mycds::library::LocalLibraryPathStatus::EmptyDirectory:
-                    can_submit = true;
-                    status_col = theme.content.text_accent;
-                    break;
-                case mycds::library::LocalLibraryPathStatus::DoesNotExist:
-                case mycds::library::LocalLibraryPathStatus::NotADirectory:
-                case mycds::library::LocalLibraryPathStatus::NonEmptyOtherDirectory:
-                    can_submit = false;
-                    status_col = ImVec4(0.95f, 0.45f, 0.40f, 1.0f);
-                    break;
+            // 3. Local Library Path + embedded directory browser
+            DrawBoldSettingLabel("Library Root Path:");
+            const float footer_reserve = 92.0f;
+            const float browser_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - footer_reserve - 66.0f);
+            RenderLibraryFolderBrowser(dlg, theme, browser_h);
+            ImGui::Spacing();
+
+            // 4. Live path validation
+            const std::string path_str(dlg.path_buf);
+            const bool path_unchanged_in_edit = dlg.is_edit_mode && (path_str == dlg.original_path);
+            const auto inspection = mycds::library::inspect_local_library_path(path_str);
+            status_text = inspection.detail;
+            if (path_unchanged_in_edit) {
+                can_submit = true;
+                status_col = theme.content.text_accent;
+                status_text = (inspection.status == mycds::library::LocalLibraryPathStatus::ExistingLibrary)
+                    ? inspection.detail
+                    : "Current library path unchanged (currently offline).";
+            } else {
+                switch (inspection.status) {
+                    case mycds::library::LocalLibraryPathStatus::ExistingLibrary:
+                        can_submit = true;
+                        status_col = theme.content.text_success;
+                        break;
+                    case mycds::library::LocalLibraryPathStatus::EmptyDirectory:
+                        can_submit = true;
+                        status_col = theme.content.text_accent;
+                        break;
+                    case mycds::library::LocalLibraryPathStatus::DoesNotExist:
+                    case mycds::library::LocalLibraryPathStatus::NotADirectory:
+                    case mycds::library::LocalLibraryPathStatus::NonEmptyOtherDirectory:
+                        can_submit = false;
+                        status_col = ImVec4(0.95f, 0.45f, 0.40f, 1.0f);
+                        break;
+                }
             }
         }
 
@@ -701,7 +761,7 @@ void RenderLibrariesSettingsTab(GuiSessionState& session, AppSettings& settings,
             if (ImGui::Selectable(display.c_str(), selected,
                                   ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
                 state.selected_library_id = m.config.libraryId;
-                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !m.isMock) {
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     open_edit_library_dialog(session, m);
                 }
             }
@@ -728,7 +788,7 @@ void RenderLibrariesSettingsTab(GuiSessionState& session, AppSettings& settings,
     ImGui::Spacing();
 
     const mycds::library::ManagedLibrary* selected = manager.findById(state.selected_library_id);
-    const bool has_non_mock = (selected != nullptr && !selected->isMock);
+    const bool has_selected = (selected != nullptr);
     const bool is_enabled = (selected != nullptr && selected->config.enabled);
 
     if (ImGui::Button("Add...", ImVec2(92.0f, 0.0f))) {
@@ -736,26 +796,19 @@ void RenderLibrariesSettingsTab(GuiSessionState& session, AppSettings& settings,
     }
 
     ImGui::SameLine();
-    ImGui::BeginDisabled(!has_non_mock);
+    ImGui::BeginDisabled(!has_selected);
     if (ImGui::Button("Edit...", ImVec2(92.0f, 0.0f)) && selected) {
         open_edit_library_dialog(session, *selected);
     }
     ImGui::EndDisabled();
 
     ImGui::SameLine();
-    ImGui::BeginDisabled(!has_non_mock);
+    ImGui::BeginDisabled(!has_selected);
     if (ImGui::Button(is_enabled ? "Disable" : "Enable", ImVec2(96.0f, 0.0f)) && selected) {
         const std::string target_id = selected->config.libraryId;
         const bool next_enabled = !selected->config.enabled;
         manager.setLibraryEnabled(target_id, next_enabled);
-        if (!next_enabled && session.library_screen.selected_library_id == target_id) {
-            for (const auto& m : manager.libraries()) {
-                if (m.config.enabled) {
-                    session.select_managed_library(m.config.libraryId);
-                    break;
-                }
-            }
-        }
+        refresh_active_library_after_change(session, target_id, next_enabled);
         session.sync_configured_libraries_to_settings(settings);
         changed = true;
         state.status_message = next_enabled ? "Library enabled." : "Library disabled.";
@@ -763,18 +816,11 @@ void RenderLibrariesSettingsTab(GuiSessionState& session, AppSettings& settings,
     ImGui::EndDisabled();
 
     ImGui::SameLine();
-    ImGui::BeginDisabled(!has_non_mock);
+    ImGui::BeginDisabled(!has_selected);
     if (ImGui::Button("Remove", ImVec2(96.0f, 0.0f)) && selected) {
         const std::string remove_id = selected->config.libraryId;
         manager.removeLibrary(remove_id);
-        if (session.library_screen.selected_library_id == remove_id) {
-            for (const auto& m : manager.libraries()) {
-                if (m.config.enabled) {
-                    session.select_managed_library(m.config.libraryId);
-                    break;
-                }
-            }
-        }
+        refresh_active_library_after_change(session, remove_id, false);
         state.selected_library_id.clear();
         session.sync_configured_libraries_to_settings(settings);
         changed = true;
@@ -782,7 +828,7 @@ void RenderLibrariesSettingsTab(GuiSessionState& session, AppSettings& settings,
     }
     ImGui::EndDisabled();
 
-    const bool can_rescan = has_non_mock && selected->online && selected->library;
+    const bool can_rescan = has_selected && !selected->isMock && selected->online && selected->library;
     ImGui::SameLine();
     ImGui::BeginDisabled(!can_rescan);
     if (ImGui::Button("Rescan", ImVec2(96.0f, 0.0f)) && selected) {

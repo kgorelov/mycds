@@ -91,21 +91,29 @@ TEST(LibraryPhase6Test, AppSettingsRoundTripsConfiguredLibraries) {
 
     AppSettings saved{};
     saved.active_library_id = "lib-uuid-2";
-    saved.libraries = {
-        {.library_id = "lib-uuid-1", .path = "/mnt/hdd1/MyCDs", .display_name = "Main HDD", .enabled = true},
-        {.library_id = "lib-uuid-2", .path = "/mnt/usb/Travel", .display_name = "Travel SSD", .enabled = false},
+    saved.libraries = std::vector<ConfiguredLibrary>{
+        {.library_id = "lib-uuid-1", .type = mycds::library::LibraryType::LocalFilesystem, .path = "/mnt/hdd1/MyCDs", .display_name = "Main HDD", .enabled = true},
+        {.library_id = "lib-uuid-2", .type = mycds::library::LibraryType::LocalFilesystem, .path = "/mnt/usb/Travel", .display_name = "Travel SSD", .enabled = false},
+        {.library_id = "00000000-0000-4000-8000-000000000001", .type = mycds::library::LibraryType::Mock, .path = "", .display_name = "My Mock", .enabled = false},
     };
     ASSERT_TRUE(save_app_settings(cfg_path, saved));
 
     const AppSettings loaded = load_app_settings(cfg_path);
+    ASSERT_TRUE(loaded.libraries.has_value());
     EXPECT_EQ(loaded.active_library_id, "lib-uuid-2");
-    ASSERT_EQ(loaded.libraries.size(), 2U);
-    EXPECT_EQ(loaded.libraries[0].library_id, "lib-uuid-1");
-    EXPECT_EQ(loaded.libraries[0].path, "/mnt/hdd1/MyCDs");
-    EXPECT_EQ(loaded.libraries[0].display_name, "Main HDD");
-    EXPECT_TRUE(loaded.libraries[0].enabled);
-    EXPECT_EQ(loaded.libraries[1].library_id, "lib-uuid-2");
-    EXPECT_FALSE(loaded.libraries[1].enabled);
+    ASSERT_EQ(loaded.libraries->size(), 3U);
+    EXPECT_EQ((*loaded.libraries)[0].library_id, "lib-uuid-1");
+    EXPECT_EQ((*loaded.libraries)[0].type, mycds::library::LibraryType::LocalFilesystem);
+    EXPECT_EQ((*loaded.libraries)[0].path, "/mnt/hdd1/MyCDs");
+    EXPECT_EQ((*loaded.libraries)[0].display_name, "Main HDD");
+    EXPECT_TRUE((*loaded.libraries)[0].enabled);
+    EXPECT_EQ((*loaded.libraries)[1].library_id, "lib-uuid-2");
+    EXPECT_EQ((*loaded.libraries)[1].type, mycds::library::LibraryType::LocalFilesystem);
+    EXPECT_FALSE((*loaded.libraries)[1].enabled);
+    EXPECT_EQ((*loaded.libraries)[2].library_id, "00000000-0000-4000-8000-000000000001");
+    EXPECT_EQ((*loaded.libraries)[2].type, mycds::library::LibraryType::Mock);
+    EXPECT_EQ((*loaded.libraries)[2].display_name, "My Mock");
+    EXPECT_FALSE((*loaded.libraries)[2].enabled);
 }
 
 TEST(LibraryPhase6Test, LibraryManagerHandlesOfflineDriveFallbackAndAggregation) {
@@ -324,7 +332,7 @@ TEST(LibraryPhase6Test, ManagerEnableDisableRenameAndDisabledStartup) {
     GuiSessionState session(cfg);
     AppSettings settings{};
     settings.active_library_id = lib_id;
-    settings.libraries = {
+    settings.libraries = std::vector<ConfiguredLibrary>{
         {.library_id = lib_id, .path = lib_root.string(), .display_name = "Disabled Shelf", .enabled = false},
     };
     session.load_configured_libraries_from_settings(settings);
@@ -332,6 +340,77 @@ TEST(LibraryPhase6Test, ManagerEnableDisableRenameAndDisabledStartup) {
     ASSERT_NE(loaded, nullptr);
     EXPECT_FALSE(loaded->config.enabled);
     EXPECT_NE(session.library_screen.selected_library_id, lib_id);
+}
+
+TEST(LibraryPhase6Test, MockLibraryBehavesUniformlyAddRemoveDisableAndPersist) {
+    ScopedTempDir tmp("mock_uniform");
+    const fs::path cfg_path = tmp.path() / "settings.json";
+    mycds::PlaybackControllerConfig cfg{};
+    cfg.audioConfig.preferredDriver = "dummy";
+
+    // Add two mock libraries, disable one, rename the other, and export settings.
+    std::string mock1_id;
+    std::string mock2_id;
+    {
+        GuiSessionState session(cfg);
+        session.library_screen.manager.clear();
+        auto& m1 = session.library_screen.manager.addMockLibrary("Mock Alpha", {}, true);
+        mock1_id = m1.config.libraryId;
+        EXPECT_EQ(m1.config.type, mycds::library::LibraryType::Mock);
+        EXPECT_TRUE(m1.isMock);
+
+        auto& m2 = session.library_screen.manager.addMockLibrary("Mock Beta", {}, false);
+        mock2_id = m2.config.libraryId;
+        EXPECT_NE(mock1_id, mock2_id);
+
+        session.library_screen.manager.renameLibrary(mock1_id, "Mock Alpha Renamed");
+        session.select_managed_library(mock1_id);
+        EXPECT_EQ(session.library_screen.catalog.library_name(), "Mock Alpha Renamed");
+
+        AppSettings saved{};
+        session.sync_configured_libraries_to_settings(saved);
+        ASSERT_TRUE(saved.libraries.has_value());
+        ASSERT_EQ(saved.libraries->size(), 2U);
+        ASSERT_TRUE(save_app_settings(cfg_path, saved));
+    }
+
+    // Reload preserves both mock libraries, their names, and enabled flags.
+    {
+        const AppSettings loaded = load_app_settings(cfg_path);
+        GuiSessionState session(cfg);
+        session.load_configured_libraries_from_settings(loaded);
+        ASSERT_EQ(session.library_screen.manager.libraries().size(), 2U);
+
+        const auto* m1 = session.library_screen.manager.findById(mock1_id);
+        const auto* m2 = session.library_screen.manager.findById(mock2_id);
+        ASSERT_NE(m1, nullptr);
+        ASSERT_NE(m2, nullptr);
+        EXPECT_EQ(m1->config.displayName, "Mock Alpha Renamed");
+        EXPECT_TRUE(m1->config.enabled);
+        EXPECT_FALSE(m2->config.enabled);
+        EXPECT_EQ(session.library_screen.selected_library_id, mock1_id);
+
+        // Removing all libraries persists as an empty authoritative list.
+        session.library_screen.manager.removeLibrary(mock1_id);
+        session.library_screen.manager.removeLibrary(mock2_id);
+        session.select_managed_library("");
+        AppSettings empty_saved{};
+        session.sync_configured_libraries_to_settings(empty_saved);
+        ASSERT_TRUE(save_app_settings(cfg_path, empty_saved));
+    }
+
+    // Restart with empty configured libraries stays empty (default mock is NOT re-injected).
+    {
+        const AppSettings reloaded = load_app_settings(cfg_path);
+        ASSERT_TRUE(reloaded.libraries.has_value());
+        EXPECT_TRUE(reloaded.libraries->empty());
+
+        GuiSessionState session(cfg);
+        session.load_configured_libraries_from_settings(reloaded);
+        EXPECT_TRUE(session.library_screen.manager.libraries().empty());
+        EXPECT_TRUE(session.library_screen.selected_library_id.empty());
+        EXPECT_TRUE(session.library_screen.catalog.entries().empty());
+    }
 }
 
 } // namespace

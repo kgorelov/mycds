@@ -2,11 +2,44 @@
 
 #include "library/library_error.hpp"
 #include "library/local_library.hpp"
+#include "library/mock_library.hpp"
 
 #include <algorithm>
+#include <array>
+#include <random>
 #include <utility>
 
 namespace mycds::library {
+
+namespace {
+
+std::string generate_uuid_v4() {
+    std::random_device rd;
+    std::mt19937_64 gen(rd());
+    std::array<std::uint8_t, 16> b{};
+    for (std::size_t i = 0; i < 16U; i += 8U) {
+        const std::uint64_t v = gen();
+        for (std::size_t j = 0; j < 8U; ++j) {
+            b[i + j] = static_cast<std::uint8_t>((v >> (j * 8U)) & 0xFFU);
+        }
+    }
+    b[6] = static_cast<std::uint8_t>((b[6] & 0x0FU) | 0x40U);
+    b[8] = static_cast<std::uint8_t>((b[8] & 0x3FU) | 0x80U);
+
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(36U);
+    for (std::size_t i = 0; i < 16U; ++i) {
+        if (i == 4U || i == 6U || i == 8U || i == 10U) {
+            out.push_back('-');
+        }
+        out.push_back(kHex[(b[i] >> 4) & 0x0FU]);
+        out.push_back(kHex[b[i] & 0x0FU]);
+    }
+    return out;
+}
+
+} // namespace
 
 LibraryManager::LibraryManager(std::filesystem::path cache_root)
     : cache_root_(std::move(cache_root)) {}
@@ -51,6 +84,7 @@ ManagedLibrary& LibraryManager::addOrOpenLocalLibrary(
 
     ManagedLibraryConfig cfg{
         .libraryId = info.libraryId,
+        .type = LibraryType::LocalFilesystem,
         .path = path.string(),
         .displayName = !display_name.empty() ? std::string(display_name) : info.displayName,
         .enabled = enabled,
@@ -77,6 +111,24 @@ ManagedLibrary& LibraryManager::addOrOpenLocalLibrary(
     return libraries_.back();
 }
 
+ManagedLibrary& LibraryManager::addMockLibrary(
+    std::string_view display_name,
+    std::string_view library_id_hint,
+    bool enabled) {
+    const std::string id = library_id_hint.empty()
+        ? generate_uuid_v4()
+        : std::string(library_id_hint);
+    const std::string name = display_name.empty()
+        ? std::string("Sample Mock Library")
+        : std::string(display_name);
+    auto mock = create_default_mock_library(id, name);
+    ManagedLibrary& entry = registerLibraryInstance(std::move(mock), true);
+    entry.config.type = LibraryType::Mock;
+    entry.config.displayName = name;
+    entry.config.enabled = enabled;
+    return entry;
+}
+
 ManagedLibrary& LibraryManager::registerLibraryInstance(
     std::shared_ptr<ILibrary> library,
     bool is_mock) {
@@ -86,6 +138,7 @@ ManagedLibrary& LibraryManager::registerLibraryInstance(
     const LibraryInfo info = library->getLibraryInfo();
     ManagedLibraryConfig cfg{
         .libraryId = info.libraryId,
+        .type = is_mock ? LibraryType::Mock : info.type,
         .path = info.uriOrPath,
         .displayName = info.displayName,
         .enabled = true,
@@ -112,6 +165,10 @@ ManagedLibrary& LibraryManager::registerLibraryInstance(
         .cache = std::move(cache),
     });
     return libraries_.back();
+}
+
+void LibraryManager::clear() {
+    libraries_.clear();
 }
 
 bool LibraryManager::removeLibrary(std::string_view library_id) {
@@ -198,6 +255,8 @@ LibrarySyncResult LibraryManager::syncLibrary(std::string_view library_id) const
     // In-memory / uncached (MockLibrary) direct fetch.
     LibrarySyncResult direct{};
     direct.snapshot.libraryInfo = entry->library->getLibraryInfo();
+    direct.snapshot.libraryInfo.libraryId = entry->config.libraryId;
+    direct.snapshot.libraryInfo.displayName = entry->config.displayName;
     const auto [rev, revs] = entry->library->listDiscRevisions();
     direct.snapshot.catalogRevision = rev;
     std::vector<std::string> uids;
@@ -253,10 +312,9 @@ const ManagedLibrary* LibraryManager::findById(std::string_view library_id) cons
 
 std::vector<ManagedLibraryConfig> LibraryManager::exportConfigs() const {
     std::vector<ManagedLibraryConfig> out;
+    out.reserve(libraries_.size());
     for (const auto& m : libraries_) {
-        if (!m.isMock) {
-            out.push_back(m.config);
-        }
+        out.push_back(m.config);
     }
     return out;
 }

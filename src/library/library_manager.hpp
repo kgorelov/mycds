@@ -14,6 +14,7 @@ namespace mycds::library {
 
 struct ManagedLibraryConfig {
     std::string libraryId{};
+    LibraryType type{LibraryType::LocalFilesystem};
     std::string path{};
     std::string displayName{};
     bool enabled{true};
@@ -43,10 +44,20 @@ public:
         std::string_view library_id_hint = {},
         bool enabled = true);
 
+    /// Registers a mock (in-memory sample) library. Generates a unique UUIDv4
+    /// if `library_id_hint` is empty.
+    ManagedLibrary& addMockLibrary(
+        std::string_view display_name = {},
+        std::string_view library_id_hint = {},
+        bool enabled = true);
+
     /// Registers a pre-constructed ILibrary instance (e.g. MockLibrary).
     ManagedLibrary& registerLibraryInstance(
         std::shared_ptr<ILibrary> library,
         bool is_mock = false);
+
+    /// Removes all registered libraries.
+    void clear();
 
     /// Removes a library by ID. Returns true if removed.
     bool removeLibrary(std::string_view library_id);

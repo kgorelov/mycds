@@ -123,6 +123,7 @@ struct VolumeLevels {
 
 struct ConfiguredLibrary {
     std::string library_id{};
+    mycds::library::LibraryType type{mycds::library::LibraryType::LocalFilesystem};
     std::string path{};
     std::string display_name{};
     bool enabled{true};
@@ -153,7 +154,9 @@ struct AppSettings {
     int ui_scale_percent{kDefaultUiScalePercent};
     FileBrowserViewMode file_browser_view{FileBrowserViewMode::List};
     LibraryViewMode library_view{LibraryViewMode::List};
-    std::vector<ConfiguredLibrary> libraries{};
+    // std::nullopt means "not configured yet" (keep default sample library on first launch);
+    // an engaged empty vector means the user explicitly removed all libraries.
+    std::optional<std::vector<ConfiguredLibrary>> libraries{};
     std::string active_library_id{};
 };
 

@@ -86,7 +86,7 @@ struct LibraryDialogState {
     bool request_open_confirm_create{false};
     std::string editing_library_id{};
     std::string original_path{};
-    int library_type_idx{0}; // 0 = Local Filesystem
+    int library_type_idx{0}; // 0 = Local Filesystem, 1 = Mock Library
     char name_buf[128]{};
     char path_buf[512]{};
     bool enabled{true};

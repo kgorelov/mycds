@@ -858,18 +858,24 @@ AppSettings load_app_settings(const std::filesystem::path& path) {
     }
 
     if (const JsonValue* libs_arr = root.find("libraries"); libs_arr && libs_arr->is_array()) {
-        settings.libraries.clear();
+        std::vector<ConfiguredLibrary> parsed;
+        parsed.reserve(libs_arr->array_val.size());
         for (const auto& item : libs_arr->array_val) {
             if (!item.is_object()) continue;
             ConfiguredLibrary cfg{};
             if (const auto id = item.get_string("libraryId")) cfg.library_id = std::string(*id);
+            if (const auto type_str = item.get_string("type")) {
+                cfg.type = mycds::library::parse_library_type(*type_str)
+                    .value_or(mycds::library::LibraryType::LocalFilesystem);
+            }
             if (const auto p = item.get_string("path")) cfg.path = std::string(*p);
             if (const auto name = item.get_string("displayName")) cfg.display_name = std::string(*name);
             cfg.enabled = item.get_bool("enabled").value_or(true);
-            if (!cfg.path.empty()) {
-                settings.libraries.push_back(std::move(cfg));
+            if (!cfg.path.empty() || cfg.type == mycds::library::LibraryType::Mock) {
+                parsed.push_back(std::move(cfg));
             }
         }
+        settings.libraries = std::move(parsed);
     }
 
     return settings;
@@ -941,16 +947,19 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
     root.object_val["library_view"] = mycds::library::JsonValue::make_string(library_view_str);
     root.object_val["active_library_id"] = mycds::library::JsonValue::make_string(settings.active_library_id);
 
-    mycds::library::JsonValue libs_arr = mycds::library::JsonValue::make_array();
-    for (const auto& cfg : settings.libraries) {
-        mycds::library::JsonValue item = mycds::library::JsonValue::make_object();
-        item.object_val["libraryId"] = mycds::library::JsonValue::make_string(cfg.library_id);
-        item.object_val["path"] = mycds::library::JsonValue::make_string(cfg.path);
-        item.object_val["displayName"] = mycds::library::JsonValue::make_string(cfg.display_name);
-        item.object_val["enabled"] = mycds::library::JsonValue::make_bool(cfg.enabled);
-        libs_arr.array_val.push_back(std::move(item));
+    if (settings.libraries.has_value()) {
+        mycds::library::JsonValue libs_arr = mycds::library::JsonValue::make_array();
+        for (const auto& cfg : *settings.libraries) {
+            mycds::library::JsonValue item = mycds::library::JsonValue::make_object();
+            item.object_val["libraryId"] = mycds::library::JsonValue::make_string(cfg.library_id);
+            item.object_val["type"] = mycds::library::JsonValue::make_string(mycds::library::to_string(cfg.type));
+            item.object_val["path"] = mycds::library::JsonValue::make_string(cfg.path);
+            item.object_val["displayName"] = mycds::library::JsonValue::make_string(cfg.display_name);
+            item.object_val["enabled"] = mycds::library::JsonValue::make_bool(cfg.enabled);
+            libs_arr.array_val.push_back(std::move(item));
+        }
+        root.object_val["libraries"] = std::move(libs_arr);
     }
-    root.object_val["libraries"] = std::move(libs_arr);
 
     out << mycds::library::serialize_json(root);
     return out.good();

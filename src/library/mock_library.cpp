@@ -847,10 +847,12 @@ void MockLibrary::abortTransaction(const TransactionId& tx) noexcept {
     transactions_.erase(tx.value);
 }
 
-std::shared_ptr<MockLibrary> create_default_mock_library() {
+std::shared_ptr<MockLibrary> create_default_mock_library(
+    std::string library_id,
+    std::string display_name) {
     auto lib = std::make_shared<MockLibrary>(
-        "00000000-0000-4000-8000-000000000001",
-        "Sample Mock Library");
+        std::move(library_id),
+        std::move(display_name));
 
     struct FixtureAlbum {
         DiscCreateParams params;
