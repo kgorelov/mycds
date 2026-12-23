@@ -22,6 +22,27 @@ struct RescanReport {
     std::size_t skippedCorruptCount{0};
 };
 
+enum class LocalLibraryPathStatus {
+    DoesNotExist,
+    NotADirectory,
+    ExistingLibrary,
+    EmptyDirectory,
+    NonEmptyOtherDirectory
+};
+
+struct LocalLibraryPathInspection {
+    LocalLibraryPathStatus status{LocalLibraryPathStatus::DoesNotExist};
+    std::string existingLibraryId{};
+    std::string existingDisplayName{};
+    std::string detail{};
+};
+
+/// Inspects a filesystem path to determine whether it is an existing MyCDs
+/// library, an empty directory eligible for initialization, a non-empty non-library
+/// directory, or invalid/missing.
+[[nodiscard]] LocalLibraryPathInspection inspect_local_library_path(
+    const std::filesystem::path& path);
+
 /// Sanitizes a single UTF-8 directory/file component for cross-OS drives (POSIX/exFAT/NTFS):
 /// replaces `/ \ : * ? " < > |` and control chars, trims trailing dots/spaces, and caps
 /// UTF-8-safe length to 180 bytes.

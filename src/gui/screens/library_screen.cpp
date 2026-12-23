@@ -48,7 +48,13 @@ void RenderLibraryScreen(GuiSessionState& session, bool just_entered, const UiTh
     AppSettings settings = model.app_settings();
     const bool is_cover_view = (settings.library_view == LibraryViewMode::Covers);
     const auto& libs = state.manager.libraries();
-    const bool has_lib_selector = (libs.size() > 1);
+    std::size_t enabled_lib_count = 0;
+    for (const auto& m : libs) {
+        if (m.config.enabled) {
+            ++enabled_lib_count;
+        }
+    }
+    const bool has_lib_selector = (enabled_lib_count > 1);
     const float avail_w = ImGui::GetContentRegionAvail().x;
     const float item_gap_x = ImGui::GetStyle().ItemSpacing.x;
     constexpr float kViewBtnW = 34.0f;
@@ -102,6 +108,9 @@ void RenderLibraryScreen(GuiSessionState& session, bool just_entered, const UiTh
                 session.select_managed_library("__all__");
             }
             for (const auto& m : libs) {
+                if (!m.config.enabled) {
+                    continue;
+                }
                 std::string label = m.config.displayName;
                 if (!m.online) label += " [Offline]";
                 const bool sel = (state.selected_library_id == m.config.libraryId);

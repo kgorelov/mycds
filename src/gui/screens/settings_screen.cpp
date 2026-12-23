@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 
+#include "gui/artwork_draw.h"
 #include "gui/cd_ui_style.h"
 #include "gui/engine/engine_registry.h"
 #include "gui/screens/eject_menu_common.h"
@@ -227,108 +230,578 @@ void RenderInterfaceSettingsTab(AppSettings& settings, bool& changed) {
     ImGui::Spacing();
 }
 
-void RenderLibrariesSettingsTab(GuiSessionState& session, AppSettings& settings, bool& changed) {
+void open_add_library_dialog(GuiSessionState& session) {
+    auto& dlg = session.settings_screen.library_dialog;
+    dlg.open = true;
+    dlg.request_open_popup = true;
+    dlg.is_edit_mode = false;
+    dlg.request_open_confirm_create = false;
+    dlg.editing_library_id.clear();
+    dlg.original_path.clear();
+    dlg.library_type_idx = 0;
+    dlg.name_buf[0] = '\0';
+    dlg.enabled = true;
+    dlg.error_message.clear();
+    dlg.parent_selected = false;
+    dlg.icon_view = (session.model.app_settings().file_browser_view == FileBrowserViewMode::Icons);
+
+    std::error_code ec;
+    const std::string& saved_dir = session.persistent.last_visited_dir;
+    if (!saved_dir.empty() && std::filesystem::is_directory(saved_dir, ec)) {
+        dlg.browser = FileBrowserState(saved_dir);
+    } else {
+        dlg.browser = FileBrowserState();
+    }
+    dlg.synced_dir = dlg.browser.current_dir();
+    std::snprintf(dlg.path_buf, sizeof(dlg.path_buf), "%s", dlg.synced_dir.string().c_str());
+}
+
+void open_edit_library_dialog(GuiSessionState& session, const mycds::library::ManagedLibrary& entry) {
+    auto& dlg = session.settings_screen.library_dialog;
+    dlg.open = true;
+    dlg.request_open_popup = true;
+    dlg.is_edit_mode = true;
+    dlg.request_open_confirm_create = false;
+    dlg.editing_library_id = entry.config.libraryId;
+    dlg.original_path = entry.config.path;
+    dlg.library_type_idx = 0;
+    std::snprintf(dlg.name_buf, sizeof(dlg.name_buf), "%s", entry.config.displayName.c_str());
+    std::snprintf(dlg.path_buf, sizeof(dlg.path_buf), "%s", entry.config.path.c_str());
+    dlg.enabled = entry.config.enabled;
+    dlg.error_message.clear();
+    dlg.parent_selected = false;
+    dlg.icon_view = (session.model.app_settings().file_browser_view == FileBrowserViewMode::Icons);
+
+    std::error_code ec;
+    if (!entry.config.path.empty() && std::filesystem::is_directory(entry.config.path, ec)) {
+        dlg.browser = FileBrowserState(entry.config.path);
+    } else {
+        dlg.browser = FileBrowserState();
+    }
+    dlg.synced_dir = dlg.browser.current_dir();
+}
+
+void commit_library_dialog(
+    GuiSessionState& session,
+    AppSettings& settings,
+    bool create_if_empty,
+    bool& changed) {
+    auto& state = session.settings_screen;
+    auto& dlg = state.library_dialog;
+    auto& manager = session.library_screen.manager;
+    const std::filesystem::path target_path(dlg.path_buf);
+
+    try {
+        if (dlg.is_edit_mode) {
+            const bool path_unchanged = (target_path.string() == dlg.original_path);
+            if (path_unchanged) {
+                manager.renameLibrary(dlg.editing_library_id, dlg.name_buf);
+                manager.setLibraryEnabled(dlg.editing_library_id, dlg.enabled);
+                state.selected_library_id = dlg.editing_library_id;
+                state.status_message = "Updated library settings.";
+            } else {
+                const auto inspection = mycds::library::inspect_local_library_path(target_path);
+                if (inspection.status == mycds::library::LocalLibraryPathStatus::EmptyDirectory &&
+                    !create_if_empty) {
+                    dlg.request_open_confirm_create = true;
+                    return;
+                }
+                const bool should_create =
+                    (inspection.status == mycds::library::LocalLibraryPathStatus::EmptyDirectory &&
+                     create_if_empty);
+                manager.removeLibrary(dlg.editing_library_id);
+                auto& entry = manager.addOrOpenLocalLibrary(
+                    target_path, dlg.name_buf, should_create, {}, dlg.enabled);
+                state.selected_library_id = entry.config.libraryId;
+                if (entry.config.enabled) {
+                    session.select_managed_library(entry.config.libraryId);
+                }
+                state.status_message = "Updated library: " + entry.config.displayName;
+            }
+        } else {
+            const auto inspection = mycds::library::inspect_local_library_path(target_path);
+            if (inspection.status == mycds::library::LocalLibraryPathStatus::EmptyDirectory &&
+                !create_if_empty) {
+                dlg.request_open_confirm_create = true;
+                return;
+            }
+            const bool should_create =
+                (inspection.status == mycds::library::LocalLibraryPathStatus::EmptyDirectory &&
+                 create_if_empty);
+            auto& entry = manager.addOrOpenLocalLibrary(
+                target_path, dlg.name_buf, should_create, {}, dlg.enabled);
+            state.selected_library_id = entry.config.libraryId;
+            if (entry.config.enabled) {
+                session.select_managed_library(entry.config.libraryId);
+            }
+            state.status_message = should_create
+                ? ("Created library: " + entry.config.displayName)
+                : ("Added library: " + entry.config.displayName);
+        }
+
+        session.sync_configured_libraries_to_settings(settings);
+        changed = true;
+        dlg.open = false;
+        dlg.error_message.clear();
+        ImGui::CloseCurrentPopup();
+    } catch (const std::exception& ex) {
+        dlg.error_message = ex.what();
+    }
+}
+
+void RenderLibraryFolderBrowser(LibraryDialogState& dlg, const UiTheme& theme, float browser_h) {
+    auto& browser = dlg.browser;
+    const bool has_parent = browser.current_dir().has_parent_path() &&
+        browser.current_dir().parent_path() != browser.current_dir();
+
+    // Sync path bar when the user navigates via the folder browser.
+    if (dlg.synced_dir != browser.current_dir()) {
+        dlg.synced_dir = browser.current_dir();
+        std::snprintf(dlg.path_buf, sizeof(dlg.path_buf), "%s", dlg.synced_dir.string().c_str());
+        dlg.parent_selected = false;
+    }
+
+    const ImVec2 nav_pos = ImGui::GetCursorScreenPos();
+    constexpr float kIconBtnW = 34.0f;
+    constexpr float kIconBtnH = 30.0f;
+    constexpr float kIconGap = 6.0f;
+    float cur_x = nav_pos.x;
+
+    if (RenderHardwareIconButton("##LibDlgHome", ImVec2(cur_x, nav_pos.y),
+                                 ImVec2(kIconBtnW, kIconBtnH), NavButtonIcon::Home,
+                                 "Home directory", theme)) {
+        if (const char* home = std::getenv("HOME")) {
+            browser.navigate_to(home);
+            dlg.parent_selected = false;
+        }
+    }
+    cur_x += kIconBtnW + kIconGap;
+
+    if (RenderHardwareIconButton("##LibDlgRoot", ImVec2(cur_x, nav_pos.y),
+                                 ImVec2(kIconBtnW, kIconBtnH), NavButtonIcon::Root,
+                                 "Root (/)", theme)) {
+        browser.navigate_to("/");
+        dlg.parent_selected = false;
+    }
+    cur_x += kIconBtnW + kIconGap;
+
+    if (RenderHardwareIconButton("##LibDlgUp", ImVec2(cur_x, nav_pos.y),
+                                 ImVec2(kIconBtnW, kIconBtnH), NavButtonIcon::Up,
+                                 "Parent directory (..)", theme, false, has_parent)) {
+        browser.navigate_up();
+        dlg.parent_selected = false;
+    }
+    cur_x += kIconBtnW + kIconGap;
+
+    if (RenderHardwareIconButton("##LibDlgRefresh", ImVec2(cur_x, nav_pos.y),
+                                 ImVec2(kIconBtnW, kIconBtnH), NavButtonIcon::Refresh,
+                                 "Refresh", theme)) {
+        browser.refresh();
+        dlg.parent_selected = false;
+    }
+    cur_x += kIconBtnW + 10.0f;
+
+    const char* view_tip = dlg.icon_view
+        ? "View: Icons (click for List)"
+        : "View: List (click for Icons)";
+    if (RenderHardwareIconButton("##LibDlgViewToggle", ImVec2(cur_x, nav_pos.y),
+                                 ImVec2(kIconBtnW, kIconBtnH),
+                                 dlg.icon_view ? NavButtonIcon::ViewIcons : NavButtonIcon::ViewList,
+                                 view_tip, theme, dlg.icon_view)) {
+        dlg.icon_view = !dlg.icon_view;
+    }
+
+    ImGui::SetCursorScreenPos(ImVec2(nav_pos.x, nav_pos.y + kIconBtnH + 6.0f));
+
+    // Path input bar + Go
+    const float avail_w = ImGui::GetContentRegionAvail().x;
+    ImGui::SetNextItemWidth(std::max(160.0f, avail_w - 72.0f));
+    {
+        ScopedSearchBarStyle search_style(theme);
+        if (ImGui::InputTextWithHint("##LibDlgPath", "/path/to/library",
+                                     dlg.path_buf, sizeof(dlg.path_buf),
+                                     ImGuiInputTextFlags_EnterReturnsTrue)) {
+            std::error_code ec;
+            if (std::filesystem::is_directory(dlg.path_buf, ec)) {
+                browser.navigate_to(std::filesystem::path(dlg.path_buf));
+                dlg.synced_dir = browser.current_dir();
+            }
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Go##LibDlgGo", ImVec2(64.0f, 0.0f))) {
+        std::error_code ec;
+        if (std::filesystem::is_directory(dlg.path_buf, ec)) {
+            browser.navigate_to(std::filesystem::path(dlg.path_buf));
+            dlg.synced_dir = browser.current_dir();
+        }
+    }
+
+    // Subdirectory list / icon grid
+    std::vector<const FileBrowserEntry*> dir_entries;
+    for (const auto& entry : browser.entries()) {
+        if (entry.isDirectory) {
+            dir_entries.push_back(&entry);
+        }
+    }
+
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.content.panel_child_bg);
+    ImGui::BeginChild("##LibDlgBrowser", ImVec2(0.0f, browser_h), true);
+    {
+        if (dlg.icon_view) {
+            constexpr float kCardW = 132.0f;
+            constexpr float kCardH = 104.0f;
+            constexpr float kCardGap = 10.0f;
+            constexpr float kGridPad = 8.0f;
+            const int cols = std::max(
+                1,
+                static_cast<int>((ImGui::GetContentRegionAvail().x - 2.0f * kGridPad + kCardGap) /
+                                 (kCardW + kCardGap)));
+            const ImVec2 origin = ImGui::GetCursorPos();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            ImFont* font = ImGui::GetFont();
+            const float fsize = ImGui::GetFontSize();
+            const std::size_t total_cards = (has_parent ? 1u : 0u) + dir_entries.size();
+
+            for (std::size_t idx = 0; idx < total_cards; ++idx) {
+                const bool is_parent = has_parent && (idx == 0);
+                const FileBrowserEntry* entry = is_parent ? nullptr : dir_entries[idx - (has_parent ? 1u : 0u)];
+                const int col = static_cast<int>(idx) % cols;
+                const int row = static_cast<int>(idx) / cols;
+
+                ImGui::SetCursorPos(ImVec2(
+                    origin.x + kGridPad + static_cast<float>(col) * (kCardW + kCardGap),
+                    origin.y + kGridPad + static_cast<float>(row) * (kCardH + kCardGap)));
+                const ImVec2 cmin = ImGui::GetCursorScreenPos();
+                const ImVec2 cmax(cmin.x + kCardW, cmin.y + kCardH);
+                ImGui::PushID(static_cast<int>(idx));
+                ImGui::InvisibleButton("##DirCard", ImVec2(kCardW, kCardH));
+                const bool hovered = ImGui::IsItemHovered();
+                const bool dbl = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+                ImGui::PopID();
+
+                if (dbl) {
+                    if (is_parent) {
+                        browser.navigate_up();
+                    } else if (entry) {
+                        browser.navigate_to(entry->path);
+                    }
+                    break;
+                }
+
+                const WidgetState wst{.enabled = true, .hovered = hovered, .pressed = false, .active = false};
+                if (hovered) {
+                    dl->AddRectFilled(cmin, cmax, theme.content.card_bg.resolve(wst), 6.0f);
+                    dl->AddRect(cmin, cmax, theme.content.card_border.resolve(wst), 6.0f, 0, 1.0f);
+                }
+                DrawBrowserEntryIcon(
+                    dl,
+                    ImVec2(cmin.x + kCardW * 0.5f, cmin.y + 38.0f),
+                    is_parent,
+                    true,
+                    false,
+                    theme,
+                    wst);
+                const std::string label = is_parent
+                    ? ".."
+                    : EllipsizeText(font, fsize, entry->name, kCardW - 10.0f);
+                DrawCenteredText(dl, font, fsize, cmin.x, kCardW, cmax.y - 24.0f,
+                                 theme.content.card_title, label);
+            }
+            const int rows = static_cast<int>((total_cards + static_cast<std::size_t>(cols) - 1u) /
+                                              static_cast<std::size_t>(cols));
+            ImGui::SetCursorPos(ImVec2(origin.x, origin.y + kGridPad + static_cast<float>(rows) * (kCardH + kCardGap)));
+            ImGui::Dummy(ImVec2(1.0f, 1.0f));
+        } else {
+            if (has_parent) {
+                if (ImGui::Selectable("[..]  Parent directory", false, ImGuiSelectableFlags_AllowDoubleClick) &&
+                    ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    browser.navigate_up();
+                }
+            }
+            for (std::size_t i = 0; i < dir_entries.size(); ++i) {
+                const auto* entry = dir_entries[i];
+                ImGui::PushID(static_cast<int>(i));
+                const std::string label = "[DIR] " + entry->name;
+                if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
+                    ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    browser.navigate_to(entry->path);
+                    ImGui::PopID();
+                    break;
+                }
+                ImGui::PopID();
+            }
+            if (dir_entries.empty()) {
+                ImGui::Spacing();
+                ImGui::TextDisabled("No subdirectories inside this folder.");
+            }
+        }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+void RenderAddEditLibraryDialog(
+    GuiSessionState& session,
+    AppSettings& settings,
+    const UiTheme& theme,
+    bool& changed) {
+    auto& dlg = session.settings_screen.library_dialog;
+
+    if (dlg.request_open_popup) {
+        ImGui::OpenPopup(dlg.is_edit_mode ? "Edit Library##LibModal" : "Add Library##LibModal");
+        dlg.request_open_popup = false;
+    }
+
+    const char* modal_title = dlg.is_edit_mode ? "Edit Library##LibModal" : "Add Library##LibModal";
+    const ImVec2 vp_size = ImGui::GetMainViewport()->Size;
+    const float modal_w = std::clamp(vp_size.x * 0.72f, 520.0f, 760.0f);
+    const float modal_h = std::clamp(vp_size.y * 0.76f, 440.0f, 600.0f);
+    ImGui::SetNextWindowSize(ImVec2(modal_w, modal_h), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+
+    if (ImGui::BeginPopupModal(modal_title, &dlg.open, ImGuiWindowFlags_NoSavedSettings)) {
+        // 1. Library Type
+        const char* type_items[] = {"Local Filesystem"};
+        DrawBoldSettingLabel("Library Type:");
+        ImGui::SetNextItemWidth(220.0f);
+        ImGui::BeginDisabled(dlg.is_edit_mode);
+        ImGui::Combo("##LibDlgType", &dlg.library_type_idx, type_items, 1);
+        ImGui::EndDisabled();
+        ImGui::Spacing();
+
+        // 2. Display Name
+        DrawBoldSettingLabel("Name:");
+        ImGui::SetNextItemWidth(std::max(220.0f, ImGui::GetContentRegionAvail().x - 120.0f));
+        ImGui::InputTextWithHint("##LibDlgName", "Display Name (optional)", dlg.name_buf, sizeof(dlg.name_buf));
+        ImGui::SameLine();
+        ImGui::Checkbox("Enabled", &dlg.enabled);
+        ImGui::Spacing();
+
+        // 3. Local Library Path + embedded directory browser
+        DrawBoldSettingLabel("Library Root Path:");
+        const float footer_reserve = 92.0f;
+        const float browser_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - footer_reserve - 66.0f);
+        RenderLibraryFolderBrowser(dlg, theme, browser_h);
+        ImGui::Spacing();
+
+        // 4. Live path validation
+        const std::string path_str(dlg.path_buf);
+        const bool path_unchanged_in_edit = dlg.is_edit_mode && (path_str == dlg.original_path);
+        const auto inspection = mycds::library::inspect_local_library_path(path_str);
+
+        bool can_submit = false;
+        ImVec4 status_col = theme.content.text_secondary;
+        std::string status_text = inspection.detail;
+        if (path_unchanged_in_edit) {
+            can_submit = true;
+            status_col = theme.content.text_accent;
+            status_text = (inspection.status == mycds::library::LocalLibraryPathStatus::ExistingLibrary)
+                ? inspection.detail
+                : "Current library path unchanged (currently offline).";
+        } else {
+            switch (inspection.status) {
+                case mycds::library::LocalLibraryPathStatus::ExistingLibrary:
+                    can_submit = true;
+                    status_col = theme.content.text_success;
+                    break;
+                case mycds::library::LocalLibraryPathStatus::EmptyDirectory:
+                    can_submit = true;
+                    status_col = theme.content.text_accent;
+                    break;
+                case mycds::library::LocalLibraryPathStatus::DoesNotExist:
+                case mycds::library::LocalLibraryPathStatus::NotADirectory:
+                case mycds::library::LocalLibraryPathStatus::NonEmptyOtherDirectory:
+                    can_submit = false;
+                    status_col = ImVec4(0.95f, 0.45f, 0.40f, 1.0f);
+                    break;
+            }
+        }
+
+        if (!dlg.error_message.empty()) {
+            ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.40f, 1.0f), "%s", dlg.error_message.c_str());
+        } else {
+            ImGui::TextColored(status_col, "%s", status_text.c_str());
+        }
+
+        ImGui::Spacing();
+        const char* submit_label = dlg.is_edit_mode ? "Save" : "Add";
+        ImGui::BeginDisabled(!can_submit);
+        if (ImGui::Button(submit_label, ImVec2(110.0f, 0.0f))) {
+            commit_library_dialog(session, settings, false, changed);
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(110.0f, 0.0f))) {
+            dlg.open = false;
+            dlg.error_message.clear();
+            ImGui::CloseCurrentPopup();
+        }
+
+        // Confirmation prompt when selected directory is empty
+        if (dlg.request_open_confirm_create) {
+            ImGui::OpenPopup("Create New Library?##ConfirmEmptyLib");
+            dlg.request_open_confirm_create = false;
+        }
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        if (ImGui::BeginPopupModal("Create New Library?##ConfirmEmptyLib", nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+            ImGui::Text("The path is empty, create a new library?");
+            ImGui::Spacing();
+            if (ImGui::Button("Yes", ImVec2(90.0f, 0.0f))) {
+                ImGui::CloseCurrentPopup();
+                commit_library_dialog(session, settings, true, changed);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("No", ImVec2(90.0f, 0.0f))) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+
+        ImGui::EndPopup();
+    }
+}
+
+void RenderLibrariesSettingsTab(GuiSessionState& session, AppSettings& settings, const UiTheme& theme, bool& changed) {
     auto& state = session.settings_screen;
     auto& manager = session.library_screen.manager;
-    const float avail_w = ImGui::GetContentRegionAvail().x;
+    const auto& libs = manager.libraries();
 
-    ImGui::Spacing();
-    DrawBoldSettingLabel("Add or Create Local Library:");
-    ImGui::Spacing();
-
-    ImGui::SetNextItemWidth(std::max(180.0f, avail_w * 0.60f));
-    ImGui::InputTextWithHint("##NewLibPath", "/path/to/local/library",
-                             state.new_lib_path, sizeof(state.new_lib_path));
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(std::max(120.0f, avail_w * 0.36f));
-    ImGui::InputTextWithHint("##NewLibName", "Display Name (optional)",
-                             state.new_lib_name, sizeof(state.new_lib_name));
-
-    const bool has_path = (state.new_lib_path[0] != '\0');
-    if (ImGui::Button("Add / Open Existing", ImVec2(170.0f, 0.0f)) && has_path) {
-        try {
-            auto& entry = manager.addOrOpenLocalLibrary(state.new_lib_path, state.new_lib_name, false);
-            session.select_managed_library(entry.config.libraryId);
-            session.sync_configured_libraries_to_settings(settings);
-            state.new_lib_path[0] = '\0';
-            state.new_lib_name[0] = '\0';
-            changed = true;
-            state.status_message = "Opened library: " + entry.config.displayName;
-        } catch (const std::exception& ex) {
-            state.status_message = std::string("Failed to open library: ") + ex.what();
-        }
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Create New Library", ImVec2(170.0f, 0.0f)) && has_path) {
-        try {
-            auto& entry = manager.addOrOpenLocalLibrary(state.new_lib_path, state.new_lib_name, true);
-            session.select_managed_library(entry.config.libraryId);
-            session.sync_configured_libraries_to_settings(settings);
-            state.new_lib_path[0] = '\0';
-            state.new_lib_name[0] = '\0';
-            changed = true;
-            state.status_message = "Created library: " + entry.config.displayName;
-        } catch (const std::exception& ex) {
-            state.status_message = std::string("Failed to create library: ") + ex.what();
-        }
-    }
-
-    ImGui::Spacing();
-    ImGui::Separator();
     ImGui::Spacing();
     DrawBoldSettingLabel("Configured Libraries:");
     ImGui::Spacing();
 
-    std::string remove_id;
-    const auto& libs = manager.libraries();
-    for (std::size_t i = 0; i < libs.size(); ++i) {
-        const auto& m = libs[i];
-        const bool is_active = (session.library_screen.selected_library_id == m.config.libraryId);
-        ImGui::PushID(static_cast<int>(i));
-        ImGui::Text("%s%s  [%s]",
-                    is_active ? "* " : "  ",
-                    m.config.displayName.c_str(),
-                    m.isMock ? "Mock" : (m.online ? "Online" : "Offline"));
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Use")) {
-            session.select_managed_library(m.config.libraryId);
-            session.sync_configured_libraries_to_settings(settings);
-            changed = true;
+    if (!libs.empty() && manager.findById(state.selected_library_id) == nullptr) {
+        state.selected_library_id = libs.front().config.libraryId;
+    }
+
+    const float btn_row_h = 40.0f;
+    const float table_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - btn_row_h - 8.0f);
+
+    if (ImGui::BeginTable("##LibrariesTable", 4,
+                          ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
+                              ImGuiTableFlags_BordersOuter | ImGuiTableFlags_ScrollY,
+                          ImVec2(0.0f, table_h))) {
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 0.28f);
+        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+        ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 92.0f);
+        ImGui::TableSetupColumn("Location", ImGuiTableColumnFlags_WidthStretch, 0.52f);
+        ImGui::TableHeadersRow();
+
+        for (std::size_t i = 0; i < libs.size(); ++i) {
+            const auto& m = libs[i];
+            const bool selected = (state.selected_library_id == m.config.libraryId);
+            const bool is_active = (session.library_screen.selected_library_id == m.config.libraryId);
+
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::PushID(static_cast<int>(i));
+            const std::string display = is_active ? ("* " + m.config.displayName) : m.config.displayName;
+            if (ImGui::Selectable(display.c_str(), selected,
+                                  ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
+                state.selected_library_id = m.config.libraryId;
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !m.isMock) {
+                    open_edit_library_dialog(session, m);
+                }
+            }
+            ImGui::PopID();
+
+            ImGui::TableSetColumnIndex(1);
+            ImGui::TextUnformatted(m.isMock ? "Mock" : "Local");
+
+            ImGui::TableSetColumnIndex(2);
+            if (!m.config.enabled) {
+                ImGui::TextDisabled("Disabled");
+            } else if (m.online) {
+                ImGui::TextColored(theme.content.text_success, "Online");
+            } else {
+                ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.25f, 1.0f), "Offline");
+            }
+
+            ImGui::TableSetColumnIndex(3);
+            ImGui::TextUnformatted(m.config.path.c_str());
         }
-        if (!m.isMock && m.online && m.library) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Rescan")) {
-                try {
-                    if (auto* local = dynamic_cast<mycds::library::LocalLibrary*>(m.library.get())) {
-                        const auto report = local->rescan();
-                        session.select_managed_library(m.config.libraryId);
-                        state.status_message = "Rescanned '" + m.config.displayName +
-                            "': " + std::to_string(report.discCount) + " discs.";
-                    }
-                } catch (const std::exception& ex) {
-                    state.status_message = std::string("Rescan failed: ") + ex.what();
+        ImGui::EndTable();
+    }
+
+    ImGui::Spacing();
+
+    const mycds::library::ManagedLibrary* selected = manager.findById(state.selected_library_id);
+    const bool has_non_mock = (selected != nullptr && !selected->isMock);
+    const bool is_enabled = (selected != nullptr && selected->config.enabled);
+
+    if (ImGui::Button("Add...", ImVec2(92.0f, 0.0f))) {
+        open_add_library_dialog(session);
+    }
+
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!has_non_mock);
+    if (ImGui::Button("Edit...", ImVec2(92.0f, 0.0f)) && selected) {
+        open_edit_library_dialog(session, *selected);
+    }
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!has_non_mock);
+    if (ImGui::Button(is_enabled ? "Disable" : "Enable", ImVec2(96.0f, 0.0f)) && selected) {
+        const std::string target_id = selected->config.libraryId;
+        const bool next_enabled = !selected->config.enabled;
+        manager.setLibraryEnabled(target_id, next_enabled);
+        if (!next_enabled && session.library_screen.selected_library_id == target_id) {
+            for (const auto& m : manager.libraries()) {
+                if (m.config.enabled) {
+                    session.select_managed_library(m.config.libraryId);
+                    break;
                 }
             }
         }
-        if (!m.isMock) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Remove")) {
-                remove_id = m.config.libraryId;
-            }
-        }
-        ImGui::TextDisabled("    %s", m.config.path.c_str());
-        ImGui::Spacing();
-        ImGui::PopID();
-    }
-
-    if (!remove_id.empty()) {
-        manager.removeLibrary(remove_id);
-        if (session.library_screen.selected_library_id == remove_id && !manager.libraries().empty()) {
-            session.select_managed_library(manager.libraries().front().config.libraryId);
-        }
         session.sync_configured_libraries_to_settings(settings);
         changed = true;
+        state.status_message = next_enabled ? "Library enabled." : "Library disabled.";
     }
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!has_non_mock);
+    if (ImGui::Button("Remove", ImVec2(96.0f, 0.0f)) && selected) {
+        const std::string remove_id = selected->config.libraryId;
+        manager.removeLibrary(remove_id);
+        if (session.library_screen.selected_library_id == remove_id) {
+            for (const auto& m : manager.libraries()) {
+                if (m.config.enabled) {
+                    session.select_managed_library(m.config.libraryId);
+                    break;
+                }
+            }
+        }
+        state.selected_library_id.clear();
+        session.sync_configured_libraries_to_settings(settings);
+        changed = true;
+        state.status_message = "Library removed.";
+    }
+    ImGui::EndDisabled();
+
+    const bool can_rescan = has_non_mock && selected->online && selected->library;
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!can_rescan);
+    if (ImGui::Button("Rescan", ImVec2(96.0f, 0.0f)) && selected) {
+        try {
+            if (auto* local = dynamic_cast<mycds::library::LocalLibrary*>(selected->library.get())) {
+                const auto report = local->rescan();
+                if (session.library_screen.selected_library_id == selected->config.libraryId) {
+                    session.select_managed_library(selected->config.libraryId);
+                }
+                state.status_message = "Rescanned '" + selected->config.displayName +
+                    "': " + std::to_string(report.discCount) + " discs.";
+            }
+        } catch (const std::exception& ex) {
+            state.status_message = std::string("Rescan failed: ") + ex.what();
+        }
+    }
+    ImGui::EndDisabled();
+
+    RenderAddEditLibraryDialog(session, settings, theme, changed);
 }
 
 } // namespace
@@ -381,7 +854,7 @@ void RenderSettingsScreen(GuiSessionState& session, const UiTheme& theme) {
         } else if (state.active_tab == 1) {
             RenderInterfaceSettingsTab(settings, changed);
         } else {
-            RenderLibrariesSettingsTab(session, settings, changed);
+            RenderLibrariesSettingsTab(session, settings, theme, changed);
         }
     }
     ImGui::EndChild();

@@ -40,7 +40,8 @@ public:
         const std::filesystem::path& path,
         std::string_view display_name = {},
         bool create_if_missing = false,
-        std::string_view library_id_hint = {});
+        std::string_view library_id_hint = {},
+        bool enabled = true);
 
     /// Registers a pre-constructed ILibrary instance (e.g. MockLibrary).
     ManagedLibrary& registerLibraryInstance(
@@ -49,6 +50,12 @@ public:
 
     /// Removes a library by ID. Returns true if removed.
     bool removeLibrary(std::string_view library_id);
+
+    /// Updates a library's enabled flag. Returns true if found.
+    bool setLibraryEnabled(std::string_view library_id, bool enabled);
+
+    /// Updates a library's display name. Returns true if found.
+    bool renameLibrary(std::string_view library_id, std::string_view display_name);
 
     /// Re-checks mount availability for all registered local libraries.
     void refreshOnlineStatus();

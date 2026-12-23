@@ -294,6 +294,64 @@ private:
 
 } // namespace
 
+LocalLibraryPathInspection inspect_local_library_path(const fs::path& path) {
+    LocalLibraryPathInspection out{};
+    if (path.empty()) {
+        out.status = LocalLibraryPathStatus::DoesNotExist;
+        out.detail = "Please specify a directory path.";
+        return out;
+    }
+
+    std::error_code ec;
+    if (!fs::exists(path, ec)) {
+        out.status = LocalLibraryPathStatus::DoesNotExist;
+        out.detail = "Path does not exist.";
+        return out;
+    }
+    if (!fs::is_directory(path, ec)) {
+        out.status = LocalLibraryPathStatus::NotADirectory;
+        out.detail = "Path is not a directory.";
+        return out;
+    }
+
+    const fs::path manifest_path = path / ".mycds" / "library.json";
+    if (fs::exists(manifest_path, ec) && fs::is_regular_file(manifest_path, ec)) {
+        try {
+            const std::string text = read_text_file_or_throw(manifest_path);
+            const auto json = parse_json(text);
+            if (json.has_value()) {
+                const LibraryInfo info = library_info_from_json(*json);
+                out.status = LocalLibraryPathStatus::ExistingLibrary;
+                out.existingLibraryId = info.libraryId;
+                out.existingDisplayName = info.displayName;
+                out.detail = "Existing MyCDs library: " + info.displayName;
+                return out;
+            }
+        } catch (...) {
+            // Fall through to non-empty non-library classification if manifest is corrupt.
+        }
+        out.status = LocalLibraryPathStatus::NonEmptyOtherDirectory;
+        out.detail = "Directory contains a corrupt or invalid .mycds/library.json.";
+        return out;
+    }
+
+    const bool empty = fs::is_empty(path, ec);
+    if (ec) {
+        out.status = LocalLibraryPathStatus::NonEmptyOtherDirectory;
+        out.detail = "Cannot inspect directory: " + ec.message();
+        return out;
+    }
+    if (empty) {
+        out.status = LocalLibraryPathStatus::EmptyDirectory;
+        out.detail = "Directory is empty (ready to create a new MyCDs library).";
+        return out;
+    }
+
+    out.status = LocalLibraryPathStatus::NonEmptyOtherDirectory;
+    out.detail = "Directory is not empty and is not a MyCDs library.";
+    return out;
+}
+
 std::string sanitize_path_component(std::string_view input, std::string_view fallback) {
     std::string out;
     out.reserve(std::min(input.size(), kMaxComponentBytes));

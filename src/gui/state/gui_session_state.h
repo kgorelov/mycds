@@ -79,11 +79,29 @@ struct DiskInfoViewState {
     int narrow_tab{0}; // 0 = Cover, 1 = Album Info, 2 = Tracks Info
 };
 
+struct LibraryDialogState {
+    bool open{false};
+    bool request_open_popup{false};
+    bool is_edit_mode{false};
+    bool request_open_confirm_create{false};
+    std::string editing_library_id{};
+    std::string original_path{};
+    int library_type_idx{0}; // 0 = Local Filesystem
+    char name_buf[128]{};
+    char path_buf[512]{};
+    bool enabled{true};
+    bool icon_view{false};
+    bool parent_selected{false};
+    FileBrowserState browser{};
+    std::filesystem::path synced_dir{};
+    std::string error_message{};
+};
+
 struct SettingsViewState {
     int active_tab{0};
     std::string status_message{};
-    char new_lib_path[512]{};
-    char new_lib_name[128]{};
+    std::string selected_library_id{};
+    LibraryDialogState library_dialog{};
 };
 
 /// Engine-agnostic presentation state shared across all widgets, screens, and UI engines.

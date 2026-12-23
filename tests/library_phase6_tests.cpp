@@ -226,5 +226,113 @@ TEST(LibraryPhase6Test, CrossDiscPlaylistQueuePlaybackAcrossLocalLibrary) {
     EXPECT_FALSE(model.has_active_queue());
 }
 
+TEST(LibraryPhase6Test, InspectLocalLibraryPathClassifiesAllStates) {
+    ScopedTempDir tmp("inspect");
+
+    // Does not exist
+    const auto missing = mycds::library::inspect_local_library_path(tmp.path() / "missing");
+    EXPECT_EQ(missing.status, mycds::library::LocalLibraryPathStatus::DoesNotExist);
+
+    // Not a directory (regular file)
+    const fs::path regular_file = tmp.path() / "notes.txt";
+    {
+        std::ofstream f(regular_file);
+        f << "hello\n";
+    }
+    const auto not_dir = mycds::library::inspect_local_library_path(regular_file);
+    EXPECT_EQ(not_dir.status, mycds::library::LocalLibraryPathStatus::NotADirectory);
+
+    // Empty directory
+    const fs::path empty_dir = tmp.path() / "empty";
+    fs::create_directories(empty_dir);
+    const auto empty = mycds::library::inspect_local_library_path(empty_dir);
+    EXPECT_EQ(empty.status, mycds::library::LocalLibraryPathStatus::EmptyDirectory);
+
+    // Non-empty non-library directory
+    const fs::path other_dir = tmp.path() / "other";
+    fs::create_directories(other_dir);
+    {
+        std::ofstream f(other_dir / "file.bin");
+        f << "data";
+    }
+    const auto other = mycds::library::inspect_local_library_path(other_dir);
+    EXPECT_EQ(other.status, mycds::library::LocalLibraryPathStatus::NonEmptyOtherDirectory);
+
+    // Valid existing library
+    const fs::path lib_dir = tmp.path() / "valid_lib";
+    std::string created_id;
+    {
+        auto created = mycds::library::LocalLibrary::create(lib_dir, "Shelf One");
+        created_id = created->getLibraryInfo().libraryId;
+    }
+    const auto existing = mycds::library::inspect_local_library_path(lib_dir);
+    EXPECT_EQ(existing.status, mycds::library::LocalLibraryPathStatus::ExistingLibrary);
+    EXPECT_EQ(existing.existingLibraryId, created_id);
+    EXPECT_EQ(existing.existingDisplayName, "Shelf One");
+
+    // Corrupt .mycds/library.json
+    const fs::path corrupt_dir = tmp.path() / "corrupt_lib";
+    fs::create_directories(corrupt_dir / ".mycds");
+    {
+        std::ofstream f(corrupt_dir / ".mycds" / "library.json");
+        f << "{not valid json";
+    }
+    const auto corrupt = mycds::library::inspect_local_library_path(corrupt_dir);
+    EXPECT_EQ(corrupt.status, mycds::library::LocalLibraryPathStatus::NonEmptyOtherDirectory);
+}
+
+TEST(LibraryPhase6Test, ManagerEnableDisableRenameAndDisabledStartup) {
+    ScopedTempDir tmp("enable_disable");
+    const fs::path cache_root = tmp.path() / "cache";
+    const fs::path lib_root = tmp.path() / "lib_a";
+    const fs::path src_dir = tmp.path() / "src";
+    write_cue_image(src_dir, "alb_ed", "ED Artist", "ED Album", 16);
+
+    std::string lib_id;
+    {
+        auto local = mycds::library::LocalLibrary::create(lib_root, "Original Name");
+        lib_id = local->getLibraryInfo().libraryId;
+        mycds::library::DiscImporter importer;
+        (void)importer.importImage(*local, mycds::library::ImportOptions{
+            .descriptorPath = src_dir / "alb_ed.cue",
+            .enrich = false,
+        });
+    }
+
+    mycds::library::LibraryManager manager(cache_root);
+    auto mock = mycds::library::create_default_mock_library();
+    manager.registerLibraryInstance(mock, true);
+    auto& managed = manager.addOrOpenLocalLibrary(lib_root, "Original Name", false, lib_id, true);
+    ASSERT_TRUE(managed.config.enabled);
+
+    EXPECT_TRUE(manager.renameLibrary(lib_id, "Renamed Shelf"));
+    EXPECT_EQ(manager.findById(lib_id)->config.displayName, "Renamed Shelf");
+
+    EXPECT_EQ(manager.buildAggregatedSnapshot().discs.size(), 8U);
+
+    EXPECT_TRUE(manager.setLibraryEnabled(lib_id, false));
+    EXPECT_FALSE(manager.findById(lib_id)->config.enabled);
+    // Disabled library is excluded from aggregated snapshot.
+    EXPECT_EQ(manager.buildAggregatedSnapshot().discs.size(), 7U);
+
+    EXPECT_FALSE(manager.setLibraryEnabled("non-existent-id", true));
+    EXPECT_FALSE(manager.renameLibrary("non-existent-id", "Nope"));
+
+    // Startup loading keeps disabled library registered without activating it.
+    mycds::PlaybackControllerConfig cfg{};
+    cfg.audioConfig.preferredDriver = "dummy";
+    GuiSessionState session(cfg);
+    AppSettings settings{};
+    settings.active_library_id = lib_id;
+    settings.libraries = {
+        {.library_id = lib_id, .path = lib_root.string(), .display_name = "Disabled Shelf", .enabled = false},
+    };
+    session.load_configured_libraries_from_settings(settings);
+    const auto* loaded = session.library_screen.manager.findById(lib_id);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_FALSE(loaded->config.enabled);
+    EXPECT_NE(session.library_screen.selected_library_id, lib_id);
+}
+
 } // namespace
 } // namespace mycds::gui

@@ -73,17 +73,19 @@ void GuiSessionState::select_managed_library(std::string_view library_id) {
 
 void GuiSessionState::load_configured_libraries_from_settings(const AppSettings& settings) {
     for (const auto& cfg : settings.libraries) {
-        if (!cfg.enabled || cfg.path.empty()) continue;
+        if (cfg.path.empty()) continue;
         try {
             (void)library_screen.manager.addOrOpenLocalLibrary(
-                cfg.path, cfg.display_name, false, cfg.library_id);
+                cfg.path, cfg.display_name, false, cfg.library_id, cfg.enabled);
         } catch (...) {
             // Keep startup resilient if a configured path cannot be opened.
         }
     }
     if (!settings.active_library_id.empty()) {
-        if (settings.active_library_id == "__all__" ||
-            library_screen.manager.findById(settings.active_library_id) != nullptr) {
+        if (settings.active_library_id == "__all__") {
+            select_managed_library("__all__");
+        } else if (const auto* m = library_screen.manager.findById(settings.active_library_id);
+                   m != nullptr && m->config.enabled) {
             select_managed_library(settings.active_library_id);
         }
     }

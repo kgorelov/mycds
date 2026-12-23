@@ -15,7 +15,8 @@ ManagedLibrary& LibraryManager::addOrOpenLocalLibrary(
     const std::filesystem::path& path,
     std::string_view display_name,
     bool create_if_missing,
-    std::string_view library_id_hint) {
+    std::string_view library_id_hint,
+    bool enabled) {
     std::error_code ec;
     const bool path_exists = std::filesystem::exists(path, ec) && std::filesystem::is_directory(path, ec);
 
@@ -52,7 +53,7 @@ ManagedLibrary& LibraryManager::addOrOpenLocalLibrary(
         .libraryId = info.libraryId,
         .path = path.string(),
         .displayName = !display_name.empty() ? std::string(display_name) : info.displayName,
-        .enabled = true,
+        .enabled = enabled,
     };
 
     auto cache = std::make_shared<LibraryMetadataCache>(cfg.libraryId, cache_root_);
@@ -120,6 +121,26 @@ bool LibraryManager::removeLibrary(std::string_view library_id) {
         return false;
     }
     libraries_.erase(it);
+    return true;
+}
+
+bool LibraryManager::setLibraryEnabled(std::string_view library_id, bool enabled) {
+    ManagedLibrary* m = findById(library_id);
+    if (!m) {
+        return false;
+    }
+    m->config.enabled = enabled;
+    return true;
+}
+
+bool LibraryManager::renameLibrary(std::string_view library_id, std::string_view display_name) {
+    ManagedLibrary* m = findById(library_id);
+    if (!m) {
+        return false;
+    }
+    if (!display_name.empty()) {
+        m->config.displayName = std::string(display_name);
+    }
     return true;
 }
 
