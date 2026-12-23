@@ -2,6 +2,7 @@
 
 #include "domain/audio_format.hpp"
 #include "source/local_file_stream.hpp"
+#include "source/sndfile_stream.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -25,7 +26,11 @@ ParsedCueSheet parse_cue_file_or_throw_source_error(const std::filesystem::path&
             }
             auto it = cache.find(storage.filePath);
             if (it == cache.end()) {
-                auto stream = std::make_shared<LocalFileRandomAccessStream>(storage.filePath);
+                std::shared_ptr<library::ILibraryRandomAccessStream> stream =
+                    std::make_shared<LocalFileRandomAccessStream>(storage.filePath);
+                if (is_sndfile_extension(storage.filePath.string())) {
+                    stream = open_sndfile_pcm_stream(std::move(stream));
+                }
                 it = cache.emplace(storage.filePath, std::move(stream)).first;
             }
             storage.stream = it->second;
@@ -59,6 +64,9 @@ ParsedCueSheet parse_cue_virtual_or_throw_source_error(
 
 CueImageSource::CueImageSource(const std::filesystem::path& cue_path)
     : parsed_(parse_cue_file_or_throw_source_error(cue_path)) {}
+
+CueImageSource::CueImageSource(ParsedCueSheet parsed)
+    : parsed_(std::move(parsed)) {}
 
 CueImageSource::CueImageSource(
     std::string descriptor_logical_name,

@@ -111,7 +111,8 @@ add_library(mycds_core STATIC
     src/source/cue_parser.cpp
     src/source/cue_image_source.cpp
     src/source/local_file_stream.cpp
-    src/source/mirage_library_stream.cpp
+    src/source/sndfile_stream.cpp
+    src/source/toc_parser.cpp
     src/source/toc_image_source.cpp
     src/source/image_source.cpp
     src/source/physical_cd_source.cpp
@@ -137,6 +138,11 @@ target_link_libraries(mycds_core PUBLIC
     mirage
     SDL3::SDL3
 )
+
+if(TARGET PkgConfig::SNDFILE)
+    target_compile_definitions(mycds_core PUBLIC MYCDS_HAVE_SNDFILE=1)
+    target_link_libraries(mycds_core PUBLIC PkgConfig::SNDFILE)
+endif()
 
 # 5. Main executable
 add_executable(cdplayer

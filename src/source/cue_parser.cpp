@@ -1,6 +1,8 @@
 #include "source/cue_parser.hpp"
 
 #include "domain/audio_format.hpp"
+#include "source/local_file_stream.hpp"
+#include "source/sndfile_stream.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -411,12 +413,14 @@ ParsedCueSheet parse_cue_stream_impl(
                 ftype = CueFileType::Binary;
             } else if (ftype_str == "MOTOROLA") {
                 ftype = CueFileType::Motorola;
+            } else if (ftype_str == "WAVE" && is_sndfile_extension(filename)) {
+                ftype = CueFileType::Binary;
             } else {
                 throw_cue_error(
                     source_path_label,
                     line_number,
                     "Unsupported FILE type '" + tokens[2].value +
-                        "' (only BINARY and MOTOROLA raw image files are supported)");
+                        "' (only BINARY, MOTOROLA, and WAVE/FLAC files are supported)");
             }
 
             std::filesystem::path resolved;
@@ -431,11 +435,21 @@ ParsedCueSheet parse_cue_stream_impl(
                         line_number,
                         "Virtual stream opener returned null for data file: '" + filename + "'");
                 }
+                if (is_sndfile_extension(filename)) {
+                    opened_stream = open_sndfile_pcm_stream(std::move(opened_stream));
+                    swap_bytes = false;
+                }
             } else {
                 resolved = resolve_data_file_path(base_dir, filename);
-                swap_bytes =
-                    (ftype == CueFileType::Motorola) ||
-                    (ftype == CueFileType::Binary && is_cdrdao_big_endian_bin(base_dir, resolved));
+                if (is_sndfile_extension(resolved.string())) {
+                    auto local = std::make_shared<LocalFileRandomAccessStream>(resolved);
+                    opened_stream = open_sndfile_pcm_stream(std::move(local));
+                    swap_bytes = false;
+                } else {
+                    swap_bytes =
+                        (ftype == CueFileType::Motorola) ||
+                        (ftype == CueFileType::Binary && is_cdrdao_big_endian_bin(base_dir, resolved));
+                }
             }
 
             file_groups.push_back(RawCueFileGroup{

@@ -44,8 +44,6 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
-
-    void initialize_loaded_disc(const std::string& path_str, bool use_stream_size_validation);
 };
 
 } // namespace mycds

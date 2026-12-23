@@ -317,6 +317,23 @@ TEST(VirtualStreamBridgeTest, TocFlacViaFilterSndfileMatchesFilesystem) {
     EXPECT_EQ(virt->getDiscInfo().endLba, direct.getDiscInfo().endLba);
     EXPECT_EQ(virt->readAudioSectors(0, kTotalSectors), direct.readAudioSectors(0, kTotalSectors));
     EXPECT_EQ(virt->readAudioSectors(0, kTotalSectors), pcm_le);
+
+    // Bonus unlocked by Option B: .cue + .flac virtual streaming!
+    const std::string cue_text =
+        "PERFORMER \"FLAC Artist\"\n"
+        "TITLE \"FLAC Album\"\n"
+        "FILE \"audio.flac\" WAVE\n"
+        "  TRACK 01 AUDIO\n"
+        "    TITLE \"Track One\"\n"
+        "    INDEX 01 00:00:00\n"
+        "  TRACK 02 AUDIO\n"
+        "    TITLE \"Track Two\"\n"
+        "    INDEX 01 00:00:10\n";
+    files["audio.cue"] = bytes_from_string(cue_text);
+    auto cue_virt = open_image_source("audio.cue", opener);
+    EXPECT_EQ(cue_virt->getDiscInfo().endLba, static_cast<std::int64_t>(kTotalSectors));
+    ASSERT_EQ(cue_virt->getTracks().size(), 2U);
+    EXPECT_EQ(cue_virt->readAudioSectors(0, kTotalSectors), pcm_le);
 }
 #endif
 

@@ -13,6 +13,7 @@ namespace mycds {
 class CueImageSource final : public DiscSource {
 public:
     explicit CueImageSource(const std::filesystem::path& cue_path);
+    explicit CueImageSource(ParsedCueSheet parsed);
     CueImageSource(
         std::string descriptor_logical_name,
         LibraryStreamOpener stream_opener);
