@@ -17,15 +17,83 @@ void RenderLibraryScreen(GuiSessionState& session, bool just_entered, const UiTh
     auto& model = session.model;
 
     auto load_library_entry = [&](const LibraryEntry& entry) {
-        model.load_disc(entry.artist, entry.album, entry.tracks);
-        model.set_has_cddb_data(true);
+        model.clear_playlist_queue();
         state.active_disc_uid = entry.discUid;
         session.disk_info_screen.info.sync_from_entry(&entry);
+
+        std::shared_ptr<mycds::library::ILibrary> target_lib = state.active_library;
+        if (!target_lib && !entry.libraryId.empty()) {
+            if (auto* managed = state.manager.findById(entry.libraryId)) {
+                target_lib = managed->library;
+            }
+        }
+        if (entry.kind == mycds::library::DiscKind::Cdda && target_lib) {
+            model.open_library_disc_async(
+                std::move(target_lib),
+                entry.discUid,
+                std::nullopt,
+                model.app_settings().auto_play_on_disc_load);
+            model.close_eject_menu();
+        } else {
+            model.load_disc(entry.artist, entry.album, entry.tracks);
+            model.set_has_cddb_data(true);
+        }
     };
 
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
     ImGui::BeginChild("##LibRoot", ImVec2(0.0f, 0.0f), false,
                       ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoBackground);
+
+    // Optional library switcher & playlist launcher bar when multiple libraries/playlists exist
+    if (state.manager.libraries().size() > 1 || !state.playlists.empty() || !library.library_online()) {
+        const auto& libs = state.manager.libraries();
+        if (libs.size() > 1) {
+            std::string preview = (state.selected_library_id == "__all__")
+                ? "All Libraries"
+                : library.library_name();
+            if (!library.library_online() && state.selected_library_id != "__all__") {
+                preview += " [Offline]";
+            }
+            ImGui::SetNextItemWidth(240.0f);
+            if (ImGui::BeginCombo("##LibSelector", preview.c_str())) {
+                if (ImGui::Selectable("All Libraries", state.selected_library_id == "__all__")) {
+                    session.select_managed_library("__all__");
+                }
+                for (const auto& m : libs) {
+                    std::string label = m.config.displayName;
+                    if (!m.online) label += " [Offline]";
+                    const bool sel = (state.selected_library_id == m.config.libraryId);
+                    if (ImGui::Selectable(label.c_str(), sel)) {
+                        session.select_managed_library(m.config.libraryId);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+        if (!state.playlists.empty() && state.active_library) {
+            if (libs.size() > 1) ImGui::SameLine();
+            ImGui::SetNextItemWidth(200.0f);
+            if (ImGui::BeginCombo("##LibPlaylists", "Play Playlist...")) {
+                for (const auto& pl_sum : state.playlists) {
+                    const std::string label = pl_sum.name + " (" + std::to_string(pl_sum.itemCount) + ")";
+                    if (ImGui::Selectable(label.c_str(), false)) {
+                        try {
+                            const auto pl = state.active_library->readPlaylist(pl_sum.playlistId);
+                            model.load_playlist_queue(
+                                state.active_library, pl, model.app_settings().auto_play_on_disc_load);
+                        } catch (...) {
+                        }
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+        if (!library.library_online() && state.selected_library_id != "__all__") {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.25f, 1.0f), "Offline (showing cached metadata)");
+        }
+        ImGui::Spacing();
+    }
 
     // Search + Filter + Sort + View Toggle toolbar
     AppSettings settings = model.app_settings();

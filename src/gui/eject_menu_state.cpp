@@ -11,6 +11,7 @@
 #include <system_error>
 
 #include "gui/state/json_kv.h"
+#include "library/library_json.hpp"
 #include "library/mock_library.hpp"
 
 namespace mycds::gui {
@@ -852,6 +853,25 @@ AppSettings load_app_settings(const std::filesystem::path& path) {
         settings.ui_scale_percent = normalize_ui_scale_percent(static_cast<int>(std::llround(*scale_num)));
     }
 
+    if (const auto active_lib = root.get_string("active_library_id")) {
+        settings.active_library_id = std::string(*active_lib);
+    }
+
+    if (const JsonValue* libs_arr = root.find("libraries"); libs_arr && libs_arr->is_array()) {
+        settings.libraries.clear();
+        for (const auto& item : libs_arr->array_val) {
+            if (!item.is_object()) continue;
+            ConfiguredLibrary cfg{};
+            if (const auto id = item.get_string("libraryId")) cfg.library_id = std::string(*id);
+            if (const auto p = item.get_string("path")) cfg.path = std::string(*p);
+            if (const auto name = item.get_string("displayName")) cfg.display_name = std::string(*name);
+            cfg.enabled = item.get_bool("enabled").value_or(true);
+            if (!cfg.path.empty()) {
+                settings.libraries.push_back(std::move(cfg));
+            }
+        }
+    }
+
     return settings;
 }
 
@@ -905,22 +925,34 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
         case AppFontSize::ExtraLarge: font_size_str = "extra_large"; break;
     }
 
-    JsonObjectWriter writer;
-    writer.set_bool("play_when_started", settings.play_when_started);
-    writer.set_bool("auto_play_on_disc_load", settings.auto_play_on_disc_load);
-    writer.set_string("layout_mode", layout_str);
-    writer.set_bool("show_playlist", settings.show_playlist);
-    writer.set_bool("show_cd_cover", settings.show_cd_cover);
-    writer.set_bool("borderless_window", settings.borderless_window);
-    writer.set_string("ui_engine", engine_str);
-    writer.set_string("theme", theme_str);
-    writer.set_string("font", font_str);
-    writer.set_string("font_size", font_size_str);
-    writer.set_int("ui_scale_percent", normalize_ui_scale_percent(settings.ui_scale_percent));
-    writer.set_string("file_browser_view", browser_view_str);
-    writer.set_string("library_view", library_view_str);
+    mycds::library::JsonValue root = mycds::library::JsonValue::make_object();
+    root.object_val["play_when_started"] = mycds::library::JsonValue::make_bool(settings.play_when_started);
+    root.object_val["auto_play_on_disc_load"] = mycds::library::JsonValue::make_bool(settings.auto_play_on_disc_load);
+    root.object_val["layout_mode"] = mycds::library::JsonValue::make_string(layout_str);
+    root.object_val["show_playlist"] = mycds::library::JsonValue::make_bool(settings.show_playlist);
+    root.object_val["show_cd_cover"] = mycds::library::JsonValue::make_bool(settings.show_cd_cover);
+    root.object_val["borderless_window"] = mycds::library::JsonValue::make_bool(settings.borderless_window);
+    root.object_val["ui_engine"] = mycds::library::JsonValue::make_string(engine_str);
+    root.object_val["theme"] = mycds::library::JsonValue::make_string(theme_str);
+    root.object_val["font"] = mycds::library::JsonValue::make_string(font_str);
+    root.object_val["font_size"] = mycds::library::JsonValue::make_string(font_size_str);
+    root.object_val["ui_scale_percent"] = mycds::library::JsonValue::make_int(normalize_ui_scale_percent(settings.ui_scale_percent));
+    root.object_val["file_browser_view"] = mycds::library::JsonValue::make_string(browser_view_str);
+    root.object_val["library_view"] = mycds::library::JsonValue::make_string(library_view_str);
+    root.object_val["active_library_id"] = mycds::library::JsonValue::make_string(settings.active_library_id);
 
-    out << writer.to_string();
+    mycds::library::JsonValue libs_arr = mycds::library::JsonValue::make_array();
+    for (const auto& cfg : settings.libraries) {
+        mycds::library::JsonValue item = mycds::library::JsonValue::make_object();
+        item.object_val["libraryId"] = mycds::library::JsonValue::make_string(cfg.library_id);
+        item.object_val["path"] = mycds::library::JsonValue::make_string(cfg.path);
+        item.object_val["displayName"] = mycds::library::JsonValue::make_string(cfg.display_name);
+        item.object_val["enabled"] = mycds::library::JsonValue::make_bool(cfg.enabled);
+        libs_arr.array_val.push_back(std::move(item));
+    }
+    root.object_val["libraries"] = std::move(libs_arr);
+
+    out << mycds::library::serialize_json(root);
     return out.good();
 }
 

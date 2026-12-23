@@ -105,6 +105,7 @@ add_library(mycds_core STATIC
     src/library/http_client.cpp
     src/library/image_codec.cpp
     src/library/library_json.cpp
+    src/library/library_manager.cpp
     src/library/library_metadata_cache.cpp
     src/library/local_library.cpp
     src/library/mock_library.cpp
@@ -321,6 +322,31 @@ if(GTest_FOUND)
         GTest::gtest_main
     )
     add_test(NAME library_phase5_tests COMMAND library_phase5_tests)
+
+    add_executable(library_phase6_tests
+        tests/library_phase6_tests.cpp
+        src/gui/artwork_texture_cache.cpp
+        src/gui/cd_display_model.cpp
+        src/gui/eject_menu_state.cpp
+        src/gui/state/gui_session_state.cpp
+        src/gui/state/json_kv.cpp
+    )
+    target_compile_options(library_phase6_tests PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+    )
+    target_include_directories(library_phase6_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/external/imgui"
+    )
+    target_link_libraries(library_phase6_tests PRIVATE
+        mycds_core
+        imgui
+        OpenGL::GL
+        GTest::gtest_main
+    )
+    add_test(NAME library_phase6_tests COMMAND library_phase6_tests)
 
     add_executable(address_conversion_tests
         tests/address_conversion_tests.cpp

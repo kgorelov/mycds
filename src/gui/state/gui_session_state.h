@@ -9,6 +9,7 @@
 #include "gui/cd_display_model.h"
 #include "gui/eject_menu_state.h"
 #include "library/library.hpp"
+#include "library/library_manager.hpp"
 #include "library/library_metadata_cache.hpp"
 #include "source/physical_cd_source.hpp"
 
@@ -62,8 +63,11 @@ struct ImageBrowserViewState {
 };
 
 struct LibraryScreenViewState {
+    mycds::library::LibraryManager manager{};
     std::shared_ptr<mycds::library::ILibrary> active_library{};
-    std::unique_ptr<mycds::library::LibraryMetadataCache> active_cache{};
+    std::shared_ptr<mycds::library::LibraryMetadataCache> active_cache{};
+    std::string selected_library_id{}; // "__all__" for aggregated view
+    std::vector<mycds::library::PlaylistSummary> playlists{};
     LibraryCatalogState catalog{};
     ArtworkTextureCache artwork_textures{};
     std::string active_disc_uid{};
@@ -78,6 +82,8 @@ struct DiskInfoViewState {
 struct SettingsViewState {
     int active_tab{0};
     std::string status_message{};
+    char new_lib_path[512]{};
+    char new_lib_name[128]{};
 };
 
 /// Engine-agnostic presentation state shared across all widgets, screens, and UI engines.
@@ -108,7 +114,10 @@ struct GuiSessionState {
     void persist_playback_position();
     void set_active_library(
         std::shared_ptr<mycds::library::ILibrary> library,
-        mycds::library::LibraryMetadataCache* cache = nullptr);
+        std::shared_ptr<mycds::library::LibraryMetadataCache> cache = nullptr);
+    void select_managed_library(std::string_view library_id);
+    void load_configured_libraries_from_settings(const AppSettings& settings);
+    void sync_configured_libraries_to_settings(AppSettings& settings) const;
     void sync_active_library(mycds::library::LibraryMetadataCache* cache = nullptr);
 };
 

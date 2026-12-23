@@ -7,6 +7,7 @@
 #include "gui/engine/engine_registry.h"
 #include "gui/screens/eject_menu_common.h"
 #include "gui/theme/theme_registry.h"
+#include "library/local_library.hpp"
 
 namespace mycds::gui {
 
@@ -226,21 +227,122 @@ void RenderInterfaceSettingsTab(AppSettings& settings, bool& changed) {
     ImGui::Spacing();
 }
 
+void RenderLibrariesSettingsTab(GuiSessionState& session, AppSettings& settings, bool& changed) {
+    auto& state = session.settings_screen;
+    auto& manager = session.library_screen.manager;
+    const float avail_w = ImGui::GetContentRegionAvail().x;
+
+    ImGui::Spacing();
+    DrawBoldSettingLabel("Add or Create Local Library:");
+    ImGui::Spacing();
+
+    ImGui::SetNextItemWidth(std::max(180.0f, avail_w * 0.60f));
+    ImGui::InputTextWithHint("##NewLibPath", "/path/to/local/library",
+                             state.new_lib_path, sizeof(state.new_lib_path));
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(std::max(120.0f, avail_w * 0.36f));
+    ImGui::InputTextWithHint("##NewLibName", "Display Name (optional)",
+                             state.new_lib_name, sizeof(state.new_lib_name));
+
+    const bool has_path = (state.new_lib_path[0] != '\0');
+    if (ImGui::Button("Add / Open Existing", ImVec2(170.0f, 0.0f)) && has_path) {
+        try {
+            auto& entry = manager.addOrOpenLocalLibrary(state.new_lib_path, state.new_lib_name, false);
+            session.select_managed_library(entry.config.libraryId);
+            session.sync_configured_libraries_to_settings(settings);
+            state.new_lib_path[0] = '\0';
+            state.new_lib_name[0] = '\0';
+            changed = true;
+            state.status_message = "Opened library: " + entry.config.displayName;
+        } catch (const std::exception& ex) {
+            state.status_message = std::string("Failed to open library: ") + ex.what();
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Create New Library", ImVec2(170.0f, 0.0f)) && has_path) {
+        try {
+            auto& entry = manager.addOrOpenLocalLibrary(state.new_lib_path, state.new_lib_name, true);
+            session.select_managed_library(entry.config.libraryId);
+            session.sync_configured_libraries_to_settings(settings);
+            state.new_lib_path[0] = '\0';
+            state.new_lib_name[0] = '\0';
+            changed = true;
+            state.status_message = "Created library: " + entry.config.displayName;
+        } catch (const std::exception& ex) {
+            state.status_message = std::string("Failed to create library: ") + ex.what();
+        }
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    DrawBoldSettingLabel("Configured Libraries:");
+    ImGui::Spacing();
+
+    std::string remove_id;
+    const auto& libs = manager.libraries();
+    for (std::size_t i = 0; i < libs.size(); ++i) {
+        const auto& m = libs[i];
+        const bool is_active = (session.library_screen.selected_library_id == m.config.libraryId);
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::Text("%s%s  [%s]",
+                    is_active ? "* " : "  ",
+                    m.config.displayName.c_str(),
+                    m.isMock ? "Mock" : (m.online ? "Online" : "Offline"));
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Use")) {
+            session.select_managed_library(m.config.libraryId);
+            session.sync_configured_libraries_to_settings(settings);
+            changed = true;
+        }
+        if (!m.isMock && m.online && m.library) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Rescan")) {
+                try {
+                    if (auto* local = dynamic_cast<mycds::library::LocalLibrary*>(m.library.get())) {
+                        const auto report = local->rescan();
+                        session.select_managed_library(m.config.libraryId);
+                        state.status_message = "Rescanned '" + m.config.displayName +
+                            "': " + std::to_string(report.discCount) + " discs.";
+                    }
+                } catch (const std::exception& ex) {
+                    state.status_message = std::string("Rescan failed: ") + ex.what();
+                }
+            }
+        }
+        if (!m.isMock) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Remove")) {
+                remove_id = m.config.libraryId;
+            }
+        }
+        ImGui::TextDisabled("    %s", m.config.path.c_str());
+        ImGui::Spacing();
+        ImGui::PopID();
+    }
+
+    if (!remove_id.empty()) {
+        manager.removeLibrary(remove_id);
+        if (session.library_screen.selected_library_id == remove_id && !manager.libraries().empty()) {
+            session.select_managed_library(manager.libraries().front().config.libraryId);
+        }
+        session.sync_configured_libraries_to_settings(settings);
+        changed = true;
+    }
+}
+
 } // namespace
 
 void RenderSettingsScreen(GuiSessionState& session, const UiTheme& theme) {
     auto& state = session.settings_screen;
     auto& model = session.model;
 
-    struct SettingsTab {
-        const char* label;
-        void (*render)(AppSettings&, bool&);
+    static constexpr const char* kTabLabels[] = {
+        "Playback",
+        "Interface",
+        "Libraries",
     };
-    constexpr SettingsTab kTabs[] = {
-        {"Playback", RenderPlaybackSettingsTab},
-        {"Interface", RenderInterfaceSettingsTab},
-    };
-    constexpr int kNumTabs = static_cast<int>(sizeof(kTabs) / sizeof(kTabs[0]));
+    constexpr int kNumTabs = static_cast<int>(sizeof(kTabLabels) / sizeof(kTabLabels[0]));
 
     const ImGuiIO& io = ImGui::GetIO();
     if (io.KeyCtrl && !io.KeyAlt && !io.KeySuper) {
@@ -263,7 +365,7 @@ void RenderSettingsScreen(GuiSessionState& session, const UiTheme& theme) {
         char id_buf[32];
         std::snprintf(id_buf, sizeof(id_buf), "##SettingsTab%d", i);
         const ImVec2 btn_pos(tab_pos.x + static_cast<float>(i) * (kTabW + kTabGap), tab_pos.y);
-        if (RenderHardwareTextButton(id_buf, kTabs[i].label, btn_pos, ImVec2(kTabW, kTabH), theme, state.active_tab == i)) {
+        if (RenderHardwareTextButton(id_buf, kTabLabels[i], btn_pos, ImVec2(kTabW, kTabH), theme, state.active_tab == i)) {
             state.active_tab = i;
         }
     }
@@ -274,7 +376,13 @@ void RenderSettingsScreen(GuiSessionState& session, const UiTheme& theme) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.content.panel_child_bg);
     ImGui::BeginChild("##SettingsTabContent", ImVec2(0.0f, content_h), true);
     {
-        kTabs[state.active_tab].render(settings, changed);
+        if (state.active_tab == 0) {
+            RenderPlaybackSettingsTab(settings, changed);
+        } else if (state.active_tab == 1) {
+            RenderInterfaceSettingsTab(settings, changed);
+        } else {
+            RenderLibrariesSettingsTab(session, settings, changed);
+        }
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();

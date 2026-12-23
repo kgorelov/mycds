@@ -265,6 +265,7 @@ int GuiApplication::run() {
     GuiSessionState session(controller_config);
     session.model.clear_disc();
     session.model.set_app_settings(startup_settings);
+    session.load_configured_libraries_from_settings(startup_settings);
     session.load_persistent_state();
     session.model.set_active_eject_screen(session.persistent.last_eject_screen);
 

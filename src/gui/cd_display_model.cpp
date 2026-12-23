@@ -279,6 +279,148 @@ void CdDisplayModel::open_source_async(const AsyncOpenRequest& request) {
     });
 }
 
+void CdDisplayModel::open_library_disc_async(
+    std::shared_ptr<mycds::library::ILibrary> library,
+    std::string disc_uid,
+    std::optional<int> initial_track,
+    bool auto_play) {
+    cancel_async_open();
+    cancel_async_cddb_lookup();
+    eject_disc();
+
+    if (!library || disc_uid.empty()) {
+        playback_error_ = "Invalid library or disc identifier";
+        return;
+    }
+
+    loading_disc_ = true;
+    loading_source_path_ = "library://" + library->getLibraryInfo().libraryId + "/" + disc_uid;
+    playback_error_.clear();
+
+    const std::uint64_t gen = open_generation_.load(std::memory_order_acquire);
+    const mycds::PlaybackControllerConfig cfg = controller_config_;
+    const double vol = volume_;
+    const double bal = balance_;
+    const bool single_trk = (repeat_mode_ == RepeatMode::Track || shuffle_ || !queue_items_.empty());
+
+    {
+        std::lock_guard<std::mutex> lock(open_mutex_);
+        open_result_ = std::make_unique<AsyncOpenResult>();
+        open_result_->generation = gen;
+    }
+
+    open_thread_ = std::thread([this, gen, library = std::move(library), disc_uid = std::move(disc_uid),
+                                initial_track, auto_play, cfg, vol, bal, single_trk]() {
+        auto result = std::make_unique<AsyncOpenResult>();
+        result->generation = gen;
+        result->ready = true;
+
+        try {
+            const auto rec = library->readDiscMeta(disc_uid);
+            auto src = library->openDiscSource(disc_uid);
+
+            if (open_generation_.load(std::memory_order_acquire) != gen) {
+                return;
+            }
+
+            auto ctrl = std::make_unique<mycds::PlaybackController>(cfg);
+            ctrl->openSource(std::move(src));
+            mycds::DiscLayout layout = ctrl->getDiscLayout();
+
+            // Apply authoritative metadata stored inside the library manifest.
+            layout.discMetadata = rec.discMetadata;
+            layout.trackMetadata = rec.trackMetadata;
+            ctrl->updateMetadata(layout.discMetadata, layout.trackMetadata);
+
+            ctrl->setVolume(vol);
+            ctrl->setBalance(bal);
+            ctrl->setSingleTrackMode(single_trk);
+
+            if (initial_track.has_value()) {
+                ctrl->seekToTrack(*initial_track);
+            }
+
+            if (open_generation_.load(std::memory_order_acquire) != gen) {
+                ctrl->closeSource();
+                return;
+            }
+
+            if (auto_play) {
+                ctrl->play();
+            }
+
+            result->success = true;
+            result->controller = std::move(ctrl);
+            result->layout = std::move(layout);
+        } catch (const std::exception& ex) {
+            result->success = false;
+            result->error_message = ex.what();
+        }
+
+        std::lock_guard<std::mutex> lock(open_mutex_);
+        if (open_result_ && open_result_->generation == gen) {
+            open_result_ = std::move(result);
+        }
+    });
+}
+
+void CdDisplayModel::load_playlist_queue(
+    std::shared_ptr<mycds::library::ILibrary> library,
+    const mycds::library::Playlist& playlist,
+    bool auto_play) {
+    queue_items_.clear();
+    queue_index_ = 0;
+    queue_library_ = std::move(library);
+    queue_waiting_for_open_ = false;
+
+    if (!queue_library_ || playlist.items.empty()) {
+        return;
+    }
+
+    const std::string lib_id = queue_library_->getLibraryInfo().libraryId;
+    queue_items_.reserve(playlist.items.size());
+    for (const auto& item : playlist.items) {
+        queue_items_.push_back(LibraryQueueItem{
+            .library_id = lib_id,
+            .disc_uid = item.discUid,
+            .track_number = item.trackNumber,
+            .title = item.cachedTrackTitle,
+            .performer = item.cachedPerformer,
+            .album = item.cachedAlbumTitle,
+            .duration_seconds = item.cachedDurationSeconds,
+        });
+    }
+
+    const auto& first = queue_items_.front();
+    queue_waiting_for_open_ = true;
+    open_library_disc_async(queue_library_, first.disc_uid, first.track_number, auto_play);
+}
+
+void CdDisplayModel::clear_playlist_queue() noexcept {
+    queue_items_.clear();
+    queue_index_ = 0;
+    queue_library_.reset();
+    queue_waiting_for_open_ = false;
+    if (controller_) {
+        controller_->setSingleTrackMode(repeat_mode_ == RepeatMode::Track || shuffle_);
+    }
+}
+
+bool CdDisplayModel::advance_queue_next() {
+    if (queue_items_.empty() || !queue_library_) {
+        return false;
+    }
+    if (queue_index_ + 1U >= queue_items_.size()) {
+        clear_playlist_queue();
+        return false;
+    }
+    ++queue_index_;
+    const auto& next = queue_items_[queue_index_];
+    queue_waiting_for_open_ = true;
+    open_library_disc_async(queue_library_, next.disc_uid, next.track_number, true);
+    return true;
+}
+
 void CdDisplayModel::poll_async_open() {
     std::unique_ptr<AsyncOpenResult> completed;
     {
@@ -737,6 +879,9 @@ void CdDisplayModel::update(double delta_time_seconds) {
 
         if (st.state == mycds::PlaybackState::Stopped && st.endOfDisc) {
             try {
+                if (has_active_queue() && advance_queue_next()) {
+                    return;
+                }
                 if (repeat_mode_ == RepeatMode::Track) {
                     const int target = active_track_before_sync > 0
                         ? active_track_before_sync

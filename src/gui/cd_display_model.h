@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "domain/disc_info.hpp"
+#include "library/library.hpp"
+#include "library/library_types.hpp"
 #include "playback/playback_controller.hpp"
 
 namespace mycds {
@@ -119,6 +121,23 @@ struct VolumeLevels {
     double right_peak{0.0};
 };
 
+struct ConfiguredLibrary {
+    std::string library_id{};
+    std::string path{};
+    std::string display_name{};
+    bool enabled{true};
+};
+
+struct LibraryQueueItem {
+    std::string library_id{};
+    std::string disc_uid{};
+    int track_number{1};
+    std::string title{};
+    std::string performer{};
+    std::string album{};
+    int duration_seconds{0};
+};
+
 struct AppSettings {
     bool play_when_started{true};
     bool auto_play_on_disc_load{true};
@@ -134,6 +153,8 @@ struct AppSettings {
     int ui_scale_percent{kDefaultUiScalePercent};
     FileBrowserViewMode file_browser_view{FileBrowserViewMode::List};
     LibraryViewMode library_view{LibraryViewMode::List};
+    std::vector<ConfiguredLibrary> libraries{};
+    std::string active_library_id{};
 };
 
 struct AsyncOpenRequest {
@@ -160,6 +181,22 @@ public:
         std::unique_ptr<mycds::DiscSource> source,
         std::string* out_error = nullptr);
     void open_source_async(const AsyncOpenRequest& request);
+    void open_library_disc_async(
+        std::shared_ptr<mycds::library::ILibrary> library,
+        std::string disc_uid,
+        std::optional<int> initial_track = std::nullopt,
+        bool auto_play = true);
+
+    void load_playlist_queue(
+        std::shared_ptr<mycds::library::ILibrary> library,
+        const mycds::library::Playlist& playlist,
+        bool auto_play = true);
+    void clear_playlist_queue() noexcept;
+    [[nodiscard]] bool has_active_queue() const noexcept { return !queue_items_.empty(); }
+    [[nodiscard]] const std::vector<LibraryQueueItem>& active_queue() const noexcept { return queue_items_; }
+    [[nodiscard]] std::size_t active_queue_index() const noexcept { return queue_index_; }
+    bool advance_queue_next();
+
     void eject_disc() noexcept;
     void clear_disc() noexcept;
 
@@ -308,6 +345,12 @@ private:
     std::thread open_thread_{};
     std::atomic<std::uint64_t> open_generation_{0};
     std::unique_ptr<AsyncOpenResult> open_result_{};
+
+    // Cross-disc library playlist queue state
+    std::shared_ptr<mycds::library::ILibrary> queue_library_{};
+    std::vector<LibraryQueueItem> queue_items_{};
+    std::size_t queue_index_{0};
+    bool queue_waiting_for_open_{false};
 
     void apply_layout_metadata();
     void start_async_cddb_lookup();
