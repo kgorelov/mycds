@@ -44,56 +44,34 @@ void RenderLibraryScreen(GuiSessionState& session, bool just_entered, const UiTh
     ImGui::BeginChild("##LibRoot", ImVec2(0.0f, 0.0f), false,
                       ImGuiWindowFlags_NoNavInputs | ImGuiWindowFlags_NoBackground);
 
-    // Optional library switcher & offline banner (no vertical space used for a single online library)
-    if (state.manager.libraries().size() > 1 || !library.library_online()) {
-        const auto& libs = state.manager.libraries();
-        if (libs.size() > 1) {
-            std::string preview = (state.selected_library_id == "__all__")
-                ? "All Libraries"
-                : library.library_name();
-            if (!library.library_online() && state.selected_library_id != "__all__") {
-                preview += " [Offline]";
-            }
-            ImGui::SetNextItemWidth(240.0f);
-            if (ImGui::BeginCombo("##LibSelector", preview.c_str())) {
-                if (ImGui::Selectable("All Libraries", state.selected_library_id == "__all__")) {
-                    session.select_managed_library("__all__");
-                }
-                for (const auto& m : libs) {
-                    std::string label = m.config.displayName;
-                    if (!m.online) label += " [Offline]";
-                    const bool sel = (state.selected_library_id == m.config.libraryId);
-                    if (ImGui::Selectable(label.c_str(), sel)) {
-                        session.select_managed_library(m.config.libraryId);
-                    }
-                }
-                ImGui::EndCombo();
-            }
-        }
-        if (!library.library_online() && state.selected_library_id != "__all__") {
-            if (libs.size() > 1) ImGui::SameLine();
-            ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.25f, 1.0f), "Offline (showing cached metadata)");
-        }
-        ImGui::Spacing();
-    }
-
-    // Search + Filter + Sort + View Toggle toolbar
+    // Search + Library Filter + Genre Filter + Sort + View Toggle toolbar
     AppSettings settings = model.app_settings();
     const bool is_cover_view = (settings.library_view == LibraryViewMode::Covers);
+    const auto& libs = state.manager.libraries();
+    const bool has_lib_selector = (libs.size() > 1);
     const float avail_w = ImGui::GetContentRegionAvail().x;
     const float item_gap_x = ImGui::GetStyle().ItemSpacing.x;
     constexpr float kViewBtnW = 34.0f;
     const float view_btn_h = ImGui::GetFrameHeight();
-    const bool wrap_toolbar = (avail_w < 600.0f);
+    const bool wrap_toolbar = (avail_w < (has_lib_selector ? 760.0f : 600.0f));
+    const float lib_w = has_lib_selector
+        ? (wrap_toolbar
+               ? std::max(100.0f, (avail_w - kViewBtnW - 3.0f * item_gap_x) * 0.34f)
+               : 165.0f)
+        : 0.0f;
     const float genre_w = wrap_toolbar
-        ? std::max(110.0f, (avail_w - kViewBtnW - 2.0f * item_gap_x) * 0.45f)
+        ? (has_lib_selector
+               ? std::max(95.0f, (avail_w - kViewBtnW - 3.0f * item_gap_x) * 0.31f)
+               : std::max(110.0f, (avail_w - kViewBtnW - 2.0f * item_gap_x) * 0.45f))
         : 150.0f;
     const float sort_w = wrap_toolbar
-        ? std::max(120.0f, avail_w - genre_w - kViewBtnW - 2.0f * item_gap_x)
+        ? std::max(105.0f, avail_w - (has_lib_selector ? (lib_w + item_gap_x) : 0.0f) -
+                               genre_w - kViewBtnW - 2.0f * item_gap_x)
         : 175.0f;
     const float search_w = wrap_toolbar
         ? avail_w
-        : std::max(160.0f, avail_w - genre_w - sort_w - kViewBtnW - 3.0f * item_gap_x);
+        : std::max(160.0f, avail_w - (has_lib_selector ? (lib_w + item_gap_x) : 0.0f) -
+                               genre_w - sort_w - kViewBtnW - 3.0f * item_gap_x);
 
     if (just_entered) {
         ImGui::SetWindowFocus();
@@ -111,6 +89,31 @@ void RenderLibraryScreen(GuiSessionState& session, bool just_entered, const UiTh
     if (!wrap_toolbar) {
         ImGui::SameLine();
     }
+    if (has_lib_selector) {
+        std::string preview = (state.selected_library_id == "__all__")
+            ? "All Libraries"
+            : library.library_name();
+        if (!library.library_online() && state.selected_library_id != "__all__") {
+            preview += " [Offline]";
+        }
+        ImGui::SetNextItemWidth(lib_w);
+        if (ImGui::BeginCombo("##LibSelector", preview.c_str())) {
+            if (ImGui::Selectable("All Libraries", state.selected_library_id == "__all__")) {
+                session.select_managed_library("__all__");
+            }
+            for (const auto& m : libs) {
+                std::string label = m.config.displayName;
+                if (!m.online) label += " [Offline]";
+                const bool sel = (state.selected_library_id == m.config.libraryId);
+                if (ImGui::Selectable(label.c_str(), sel)) {
+                    session.select_managed_library(m.config.libraryId);
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+    }
+
     const auto genres = library.available_genres();
     const std::string& active_genre = library.genre_filter();
     const char* genre_preview = active_genre.empty() ? "All Genres" : active_genre.c_str();
@@ -158,6 +161,10 @@ void RenderLibraryScreen(GuiSessionState& session, bool just_entered, const UiTh
         settings.library_view = is_cover_view ? LibraryViewMode::List : LibraryViewMode::Covers;
         model.set_app_settings(settings);
         save_app_settings(default_settings_path(), settings);
+    }
+
+    if (!library.library_online() && state.selected_library_id != "__all__") {
+        ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.25f, 1.0f), "Offline (showing cached metadata)");
     }
 
     ImGui::Spacing();
