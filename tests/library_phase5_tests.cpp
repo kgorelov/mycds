@@ -310,5 +310,55 @@ TEST(DiscImporterTest, CliLibrarySubcommandsWorkEndToEnd) {
     EXPECT_NE(scan_out.find("discs=1"), std::string::npos);
 }
 
+TEST(DiscImporterTest, ImportingCdrdaoCueWithSiblingTocPreservesBigEndianPlayback) {
+    ScopedTempDir tmp("cdrdao_cue_be");
+    const fs::path src_dir = tmp.path() / "src";
+    const fs::path lib_dir = tmp.path() / "lib";
+    fs::create_directories(src_dir);
+
+    constexpr std::size_t kSectors = 8;
+    const auto pcm_le = make_pcm(kSectors);
+    std::vector<std::byte> pcm_be = pcm_le;
+    for (std::size_t i = 0; i + 1U < pcm_be.size(); i += 2U) {
+        std::swap(pcm_be[i], pcm_be[i + 1U]);
+    }
+
+    write_bytes(src_dir / "album.bin", pcm_be);
+    write_text(src_dir / "album.toc",
+               "CD_DA\n"
+               "TRACK AUDIO\n"
+               "FILE \"album.bin\" 0 00:00:08\n");
+    const fs::path cue_path = src_dir / "album.cue";
+    write_text(cue_path,
+               "PERFORMER \"BE Band\"\n"
+               "TITLE \"BE Album\"\n"
+               "FILE \"album.bin\" BINARY\n"
+               "  TRACK 01 AUDIO\n"
+               "    INDEX 01 00:00:00\n");
+
+    auto lib = LocalLibrary::create(lib_dir, "BE Test Lib");
+    DiscImporter importer;
+    const ImportResult res = importer.importImage(*lib, ImportOptions{
+        .descriptorPath = cue_path,
+        .enrich = false,
+    });
+
+    const DiscRecord rec = lib->readDiscMeta(res.discUid);
+    ASSERT_EQ(rec.formats.size(), 1U);
+    EXPECT_EQ(rec.formats[0].encoding, AudioEncoding::RawPcmBe);
+
+    // Imported .cue must be self-describing with MOTOROLA (no .toc required in library).
+    auto cue_stream = lib->openDiscFileStream(res.discUid, "album.cue");
+    std::string imported_cue(static_cast<std::size_t>(cue_stream->size()), '\0');
+    const std::size_t n = cue_stream->readAt(
+        0, std::span<std::byte>(reinterpret_cast<std::byte*>(imported_cue.data()), imported_cue.size()));
+    ASSERT_EQ(n, imported_cue.size());
+    EXPECT_NE(imported_cue.find("FILE \"album.bin\" MOTOROLA"), std::string::npos);
+
+    // Playback through LocalLibrary yields clean little-endian PCM matching the original audio!
+    auto src = lib->openDiscSource(res.discUid);
+    EXPECT_EQ(src->readAudioSectors(0, kSectors), pcm_le);
+}
+
 } // namespace
 } // namespace mycds::library
