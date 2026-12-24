@@ -346,18 +346,69 @@ TEST(DiscImporterTest, ImportingCdrdaoCueWithSiblingTocPreservesBigEndianPlaybac
     const DiscRecord rec = lib->readDiscMeta(res.discUid);
     ASSERT_EQ(rec.formats.size(), 1U);
     EXPECT_EQ(rec.formats[0].encoding, AudioEncoding::RawPcmBe);
+    EXPECT_EQ(rec.formats[0].descriptorFilename, "disc.cue");
+    ASSERT_EQ(rec.formats[0].dataFiles.size(), 1U);
+    EXPECT_EQ(rec.formats[0].dataFiles[0], "disc.bin");
 
-    // Imported .cue must be self-describing with MOTOROLA (no .toc required in library).
-    auto cue_stream = lib->openDiscFileStream(res.discUid, "album.cue");
+    // Imported .cue must be normalized to disc.cue / disc.bin and self-describing with MOTOROLA.
+    auto cue_stream = lib->openDiscFileStream(res.discUid, "disc.cue");
     std::string imported_cue(static_cast<std::size_t>(cue_stream->size()), '\0');
     const std::size_t n = cue_stream->readAt(
         0, std::span<std::byte>(reinterpret_cast<std::byte*>(imported_cue.data()), imported_cue.size()));
     ASSERT_EQ(n, imported_cue.size());
-    EXPECT_NE(imported_cue.find("FILE \"album.bin\" MOTOROLA"), std::string::npos);
+    EXPECT_NE(imported_cue.find("FILE \"disc.bin\" MOTOROLA"), std::string::npos);
 
     // Playback through LocalLibrary yields clean little-endian PCM matching the original audio!
     auto src = lib->openDiscSource(res.discUid);
     EXPECT_EQ(src->readAudioSectors(0, kSectors), pcm_le);
+}
+
+TEST(DiscImporterTest, MultiFileCueNormalizesToTrackFilenames) {
+    ScopedTempDir tmp("multifile_norm");
+    const fs::path src_dir = tmp.path() / "src";
+    const fs::path lib_dir = tmp.path() / "lib";
+    fs::create_directories(src_dir);
+
+    const auto pcm1 = make_pcm(4);
+    const auto pcm2 = make_pcm(6);
+    write_bytes(src_dir / "01 - Weird (Original) Name!!.bin", pcm1);
+    write_bytes(src_dir / "02 - Another Long Track Name.bin", pcm2);
+    const fs::path cue_path = src_dir / "my messy album sheet.cue";
+    write_text(cue_path,
+               "PERFORMER \"Multi Band\"\n"
+               "TITLE \"Multi Album\"\n"
+               "FILE \"01 - Weird (Original) Name!!.bin\" BINARY\n"
+               "  TRACK 01 AUDIO\n"
+               "    INDEX 01 00:00:00\n"
+               "FILE \"02 - Another Long Track Name.bin\" BINARY\n"
+               "  TRACK 02 AUDIO\n"
+               "    INDEX 01 00:00:00\n");
+
+    auto lib = LocalLibrary::create(lib_dir, "Multi Lib");
+    DiscImporter importer;
+    const ImportResult res = importer.importImage(*lib, ImportOptions{
+        .descriptorPath = cue_path,
+        .enrich = false,
+    });
+
+    const DiscRecord rec = lib->readDiscMeta(res.discUid);
+    ASSERT_EQ(rec.formats.size(), 1U);
+    EXPECT_EQ(rec.formats[0].descriptorFilename, "disc.cue");
+    ASSERT_EQ(rec.formats[0].dataFiles.size(), 2U);
+    EXPECT_EQ(rec.formats[0].dataFiles[0], "track01.bin");
+    EXPECT_EQ(rec.formats[0].dataFiles[1], "track02.bin");
+
+    auto cue_stream = lib->openDiscFileStream(res.discUid, "disc.cue");
+    std::string imported_cue(static_cast<std::size_t>(cue_stream->size()), '\0');
+    const std::size_t n = cue_stream->readAt(
+        0, std::span<std::byte>(reinterpret_cast<std::byte*>(imported_cue.data()), imported_cue.size()));
+    ASSERT_EQ(n, imported_cue.size());
+    EXPECT_NE(imported_cue.find("FILE \"track01.bin\" BINARY"), std::string::npos);
+    EXPECT_NE(imported_cue.find("FILE \"track02.bin\" BINARY"), std::string::npos);
+
+    auto src = lib->openDiscSource(res.discUid);
+    EXPECT_EQ(src->readAudioSectors(0, 4), pcm1);
+    EXPECT_EQ(src->readAudioSectors(4, 6), pcm2);
 }
 
 } // namespace

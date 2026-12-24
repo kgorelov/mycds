@@ -14,6 +14,7 @@
 #include <cctype>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -161,28 +162,29 @@ private:
     std::string data_{};
 };
 
-/// Rewrites `FILE "<name>" BINARY` to `FILE "<name>" MOTOROLA` for raw PCM files
-/// identified as big-endian (e.g., cdrdao .bin images accompanied by a sibling .toc
-/// in the source directory) so the imported .cue stays self-describing in the library.
-std::pair<bool, std::string> rewrite_cue_binary_to_motorola(
-    const fs::path& cue_path,
+/// Rewrites descriptor file references (`FILE` in `.cue`, `FILE`/`DATAFILE`/`AUDIOFILE`
+/// in `.toc`) to normalized library filenames (`disc.<ext>` or `track01.<ext>`, ...) and,
+/// for big-endian raw PCM files referenced via `.cue`, rewrites `BINARY` -> `MOTOROLA` so
+/// the imported descriptor is completely self-describing without a sibling `.toc`.
+std::pair<bool, std::string> rewrite_descriptor_references(
+    const fs::path& desc_path,
+    DescriptorFormat format,
+    const std::map<std::string, std::string>& rename_map,
     const std::set<std::string>& big_endian_basenames) {
-    std::ifstream in(cue_path, std::ios::binary);
+    std::ifstream in(desc_path, std::ios::binary);
     if (!in) {
         return {false, {}};
     }
     std::ostringstream raw;
     raw << in.rdbuf();
     const std::string content = raw.str();
-    if (big_endian_basenames.empty()) {
-        return {false, {}};
-    }
 
     std::string out;
-    out.reserve(content.size() + big_endian_basenames.size() * 4U);
+    out.reserve(content.size() + 64U);
     bool modified = false;
 
     std::size_t pos = 0;
+    bool first_line = true;
     while (pos < content.size()) {
         const std::size_t nl = content.find('\n', pos);
         const std::size_t line_end = (nl == std::string::npos) ? content.size() : (nl + 1U);
@@ -200,33 +202,53 @@ std::pair<bool, std::string> rewrite_cue_binary_to_motorola(
             line.pop_back();
         }
 
-        std::size_t lead = 0;
+        // Preserve optional leading UTF-8 BOM on line 1 while parsing keyword after it.
+        std::size_t bom_len = 0;
+        if (first_line && line.size() >= 3U &&
+            static_cast<unsigned char>(line[0]) == 0xEF &&
+            static_cast<unsigned char>(line[1]) == 0xBB &&
+            static_cast<unsigned char>(line[2]) == 0xBF) {
+            bom_len = 3U;
+        }
+        first_line = false;
+
+        std::size_t lead = bom_len;
         while (lead < line.size() && (line[lead] == ' ' || line[lead] == '\t')) ++lead;
-        if (line.size() - lead >= 5U && to_upper_ascii(line.substr(lead, 5U)) == "FILE ") {
-            std::size_t arg = lead + 5U;
+        std::size_t kw_end = lead;
+        while (kw_end < line.size() && line[kw_end] != ' ' && line[kw_end] != '\t') ++kw_end;
+        const std::string kw = to_upper_ascii(std::string_view(line).substr(lead, kw_end - lead));
+        const bool is_file_kw = (format == DescriptorFormat::Cue)
+            ? (kw == "FILE")
+            : (kw == "FILE" || kw == "DATAFILE" || kw == "AUDIOFILE");
+
+        if (is_file_kw) {
+            std::size_t arg = kw_end;
             while (arg < line.size() && (line[arg] == ' ' || line[arg] == '\t')) ++arg;
 
             std::string filename;
-            std::size_t after_file = std::string::npos;
+            std::size_t tok_start = arg;
+            std::size_t tok_end = std::string::npos;
             if (arg < line.size() && line[arg] == '"') {
                 const std::size_t end_q = line.find('"', arg + 1U);
                 if (end_q != std::string::npos) {
                     filename = line.substr(arg + 1U, end_q - arg - 1U);
-                    after_file = end_q + 1U;
+                    tok_end = end_q + 1U;
                 }
-            } else {
+            } else if (arg < line.size()) {
                 const std::size_t end_tok = line.find_first_of(" \t", arg);
-                if (end_tok != std::string::npos) {
-                    filename = line.substr(arg, end_tok - arg);
-                    after_file = end_tok;
-                }
+                tok_end = (end_tok == std::string::npos) ? line.size() : end_tok;
+                filename = line.substr(arg, tok_end - arg);
             }
 
-            if (!filename.empty() && after_file != std::string::npos) {
-                std::replace(filename.begin(), filename.end(), '\\', '/');
-                const std::string base_lower = to_lower_ascii(fs::path(filename).filename().string());
-                if (big_endian_basenames.count(base_lower) > 0U) {
-                    std::size_t type_start = after_file;
+            if (!filename.empty() && tok_end != std::string::npos) {
+                std::string norm_rel = filename;
+                std::replace(norm_rel.begin(), norm_rel.end(), '\\', '/');
+                const std::string rel_lower = to_lower_ascii(norm_rel);
+                const std::string base_lower = to_lower_ascii(fs::path(norm_rel).filename().string());
+
+                // For CUE files, check BINARY -> MOTOROLA first (indices shift after replacing filename).
+                if (format == DescriptorFormat::Cue && big_endian_basenames.count(base_lower) > 0U) {
+                    std::size_t type_start = tok_end;
                     while (type_start < line.size() && (line[type_start] == ' ' || line[type_start] == '\t')) {
                         ++type_start;
                     }
@@ -236,6 +258,18 @@ std::pair<bool, std::string> rewrite_cue_binary_to_motorola(
                     }
                     if (to_upper_ascii(line.substr(type_start, type_end - type_start)) == "BINARY") {
                         line.replace(type_start, type_end - type_start, "MOTOROLA");
+                        modified = true;
+                    }
+                }
+
+                auto it = rename_map.find(rel_lower);
+                if (it == rename_map.end()) {
+                    it = rename_map.find(base_lower);
+                }
+                if (it != rename_map.end()) {
+                    const std::string replacement = "\"" + it->second + "\"";
+                    if (line.substr(tok_start, tok_end - tok_start) != replacement) {
+                        line.replace(tok_start, tok_end - tok_start, replacement);
                         modified = true;
                     }
                 }
@@ -379,10 +413,6 @@ ImportResult DiscImporter::importImage(
         }
     }
     const bool has_big_endian_pcm = !big_endian_basenames.empty();
-    const auto [cue_rewritten, rewritten_cue_bytes] =
-        (desc_fmt == DescriptorFormat::Cue && has_big_endian_pcm)
-            ? rewrite_cue_binary_to_motorola(desc_path, big_endian_basenames)
-            : std::pair<bool, std::string>{false, {}};
 
     const std::vector<std::string> raw_data_names =
         extract_quoted_filenames_from_descriptor(desc_path, desc_fmt);
@@ -392,12 +422,65 @@ ImportResult DiscImporter::importImage(
             "No backing audio/data files referenced in '" + desc_path.string() + "'");
     }
 
-    std::vector<std::pair<std::string, fs::path>> resolved_data_files;
-    resolved_data_files.reserve(raw_data_names.size());
+    // Deduplicate physical files and assign clean canonical library filenames:
+    //   1 file  -> disc.<ext>
+    //   N files -> track01.<ext>, track02.<ext>, ...
+    struct UniqueDataFile {
+        fs::path path{};
+        std::string canonical_key{};
+        std::string target_name{};
+        std::vector<std::string> ref_keys{};
+    };
+    std::vector<UniqueDataFile> unique_files;
+    std::map<std::string, std::size_t> canonical_to_idx;
     for (const auto& raw_name : raw_data_names) {
         const fs::path resolved = resolve_companion_file(base_dir, raw_name);
-        resolved_data_files.emplace_back(resolved.filename().string(), resolved);
+        std::error_code canon_ec;
+        fs::path canon = fs::weakly_canonical(resolved, canon_ec);
+        const std::string key = canon_ec ? resolved.lexically_normal().string() : canon.string();
+
+        auto it = canonical_to_idx.find(key);
+        std::size_t idx = 0;
+        if (it == canonical_to_idx.end()) {
+            idx = unique_files.size();
+            canonical_to_idx.emplace(key, idx);
+            unique_files.push_back(UniqueDataFile{.path = resolved, .canonical_key = key});
+        } else {
+            idx = it->second;
+        }
+        std::string norm_rel = raw_name;
+        std::replace(norm_rel.begin(), norm_rel.end(), '\\', '/');
+        unique_files[idx].ref_keys.push_back(to_lower_ascii(norm_rel));
+        unique_files[idx].ref_keys.push_back(to_lower_ascii(resolved.filename().string()));
     }
+
+    std::vector<std::pair<std::string, fs::path>> resolved_data_files;
+    resolved_data_files.reserve(unique_files.size());
+    std::map<std::string, std::string> rename_map;
+    const std::size_t pad_width = (unique_files.size() >= 100U) ? 3U : 2U;
+    for (std::size_t i = 0; i < unique_files.size(); ++i) {
+        const std::string lower_ext = to_lower_ascii(unique_files[i].path.extension().string());
+        std::string target_name;
+        if (unique_files.size() == 1U) {
+            target_name = "disc" + lower_ext;
+        } else {
+            std::string num = std::to_string(i + 1U);
+            if (num.size() < pad_width) {
+                num.insert(0U, pad_width - num.size(), '0');
+            }
+            target_name = "track" + num + lower_ext;
+        }
+        unique_files[i].target_name = target_name;
+        for (const auto& rk : unique_files[i].ref_keys) {
+            rename_map[rk] = target_name;
+        }
+        resolved_data_files.emplace_back(target_name, unique_files[i].path);
+    }
+
+    const std::string desc_logical_name =
+        (desc_fmt == DescriptorFormat::Cue) ? "disc.cue" : "disc.toc";
+    const auto [desc_rewritten, rewritten_desc_bytes] =
+        rewrite_descriptor_references(desc_path, desc_fmt, rename_map, big_endian_basenames);
 
     // 5. Execute transactional staging & atomic commit.
     report("Staging disc files...");
@@ -418,11 +501,10 @@ ImportResult DiscImporter::importImage(
         std::uint64_t total_bytes = 0;
         std::size_t copied_files = 0;
 
-        // Write descriptor file preserving its original filename (rewriting
-        // `BINARY` -> `MOTOROLA` for big-endian cdrdao .bin images imported via .cue).
-        const std::string desc_logical_name = desc_path.filename().string();
-        if (cue_rewritten) {
-            MemoryRandomAccessStream desc_stream(desc_logical_name, rewritten_cue_bytes);
+        // Write canonical descriptor file (`disc.cue` or `disc.toc`) with rewritten
+        // filenames (and `BINARY` -> `MOTOROLA` for big-endian cdrdao .bin images).
+        if (desc_rewritten) {
+            MemoryRandomAccessStream desc_stream(desc_logical_name, rewritten_desc_bytes);
             library.writeDiscDataFile(tx, disc_uid, desc_logical_name, desc_stream);
             total_bytes += desc_stream.size();
         } else {
