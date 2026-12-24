@@ -411,5 +411,38 @@ TEST(DiscImporterTest, MultiFileCueNormalizesToTrackFilenames) {
     EXPECT_EQ(src->readAudioSectors(4, 6), pcm2);
 }
 
+TEST(DiscImporterTest, CanonicalizesRawImageExtensionToBin) {
+    ScopedTempDir tmp("canonical_ext");
+    const fs::path src_dir = tmp.path() / "src";
+    const fs::path lib_dir = tmp.path() / "lib";
+    fs::create_directories(src_dir);
+
+    const auto pcm = make_pcm(4);
+    write_bytes(src_dir / "RawDump.IMG", pcm);
+    const fs::path cue_path = src_dir / "RawDump.CUE";
+    write_text(cue_path,
+               "PERFORMER \"Ext Band\"\n"
+               "TITLE \"Ext Album\"\n"
+               "FILE \"RawDump.IMG\" BINARY\n"
+               "  TRACK 01 AUDIO\n"
+               "    INDEX 01 00:00:00\n");
+
+    auto lib = LocalLibrary::create(lib_dir, "Ext Lib");
+    DiscImporter importer;
+    const ImportResult res = importer.importImage(*lib, ImportOptions{
+        .descriptorPath = cue_path,
+        .enrich = false,
+    });
+
+    const DiscRecord rec = lib->readDiscMeta(res.discUid);
+    ASSERT_EQ(rec.formats.size(), 1U);
+    EXPECT_EQ(rec.formats[0].descriptorFilename, "disc.cue");
+    ASSERT_EQ(rec.formats[0].dataFiles.size(), 1U);
+    EXPECT_EQ(rec.formats[0].dataFiles[0], "disc.bin");
+
+    auto src = lib->openDiscSource(res.discUid);
+    EXPECT_EQ(src->readAudioSectors(0, 4), pcm);
+}
+
 } // namespace
 } // namespace mycds::library

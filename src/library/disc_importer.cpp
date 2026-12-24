@@ -124,6 +124,17 @@ fs::path resolve_companion_file(const fs::path& base_dir, const std::string& raw
         "Referenced companion data file not found: '" + raw_name + "' near '" + base_dir.string() + "'");
 }
 
+std::string canonical_data_extension(const fs::path& path) {
+    const std::string ext = to_lower_ascii(path.extension().string());
+    if (ext == ".flac") return ".flac";
+    if (ext == ".wav" || ext == ".wave") return ".wav";
+    if (ext == ".aif" || ext == ".aiff") return ".aiff";
+    if (ext == ".ogg") return ".ogg";
+    if (ext == ".wv") return ".wv";
+    // Any other accepted backing file (.bin, .img, .raw, extensionless) is raw 2352-byte PCM.
+    return ".bin";
+}
+
 AudioEncoding detect_audio_encoding(
     DescriptorFormat desc_fmt,
     const std::vector<std::string>& data_filenames,
@@ -459,16 +470,16 @@ ImportResult DiscImporter::importImage(
     std::map<std::string, std::string> rename_map;
     const std::size_t pad_width = (unique_files.size() >= 100U) ? 3U : 2U;
     for (std::size_t i = 0; i < unique_files.size(); ++i) {
-        const std::string lower_ext = to_lower_ascii(unique_files[i].path.extension().string());
+        const std::string canonical_ext = canonical_data_extension(unique_files[i].path);
         std::string target_name;
         if (unique_files.size() == 1U) {
-            target_name = "disc" + lower_ext;
+            target_name = "disc" + canonical_ext;
         } else {
             std::string num = std::to_string(i + 1U);
             if (num.size() < pad_width) {
                 num.insert(0U, pad_width - num.size(), '0');
             }
-            target_name = "track" + num + lower_ext;
+            target_name = "track" + num + canonical_ext;
         }
         unique_files[i].target_name = target_name;
         for (const auto& rk : unique_files[i].ref_keys) {
