@@ -79,7 +79,7 @@ void RenderImageFileScreen(GuiSessionState& session, bool just_entered, const Ui
     const auto cached_import_targets = session.library_screen.manager.importTargetLibraries();
     const bool has_import_target = !cached_import_targets.empty();
     const bool can_import = can_load && has_import_target;
-    if (RenderHardwareTextButton("##BtnImportImage", "Import to Library",
+    if (RenderHardwareTextButton("##BtnImportImage", "Import",
                                  ImVec2(cur_x, nav_pos.y), ImVec2(kImportBtnW, kIconBtnH),
                                  theme, false, can_import)) {
         session.library_screen.manager.refreshOnlineStatus();
