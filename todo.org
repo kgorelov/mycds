@@ -114,3 +114,6 @@ Same structure as remote.
 
 * Flac support
 CUE/TOC + FLAC[s]
+
+* Multi-language support
+Locales. Translations.
