@@ -90,6 +90,7 @@ struct LibraryDialogState {
     char name_buf[128]{};
     char path_buf[512]{};
     bool enabled{true};
+    bool import_enabled{false};
     bool icon_view{false};
     bool parent_selected{false};
     FileBrowserState browser{};

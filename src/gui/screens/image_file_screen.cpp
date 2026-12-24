@@ -10,6 +10,7 @@
 #include "gui/cd_ui_style.h"
 #include "gui/screens/eject_menu_common.h"
 #include "library/disc_importer.hpp"
+#include "library/library_error.hpp"
 
 namespace mycds::gui {
 
@@ -75,29 +76,109 @@ void RenderImageFileScreen(GuiSessionState& session, bool just_entered, const Ui
     }
     cur_x += kLoadBtnW + 8.0f;
 
-    const bool can_import = can_load &&
-        session.library_screen.active_library &&
-        !session.library_screen.active_library->getLibraryInfo().readOnly &&
-        session.library_screen.active_library->getLibraryInfo().type != mycds::library::LibraryType::Mock;
+    const auto cached_import_targets = session.library_screen.manager.importTargetLibraries();
+    const bool has_import_target = !cached_import_targets.empty();
+    const bool can_import = can_load && has_import_target;
     if (RenderHardwareTextButton("##BtnImportImage", "Import to Library",
                                  ImVec2(cur_x, nav_pos.y), ImVec2(kImportBtnW, kIconBtnH),
                                  theme, false, can_import)) {
-        try {
-            mycds::library::DiscImporter importer;
-            const auto res = importer.importImage(
-                *session.library_screen.active_library,
-                mycds::library::ImportOptions{
-                    .descriptorPath = browser.selected_file(),
-                    .enrich = true,
-                });
-            session.sync_active_library(session.library_screen.active_cache.get());
-            state.import_status = "Imported: " + (res.performer.empty() ? "Unknown" : res.performer) +
-                " - " + (res.title.empty() ? res.discUid.substr(0, 8) : res.title);
-            state.import_status_is_error = false;
-        } catch (const std::exception& ex) {
-            state.import_status = std::string("Import failed: ") + ex.what();
+        session.library_screen.manager.refreshOnlineStatus();
+        const auto targets = session.library_screen.manager.importTargetLibraries();
+        if (targets.empty()) {
+            state.import_status = "Import failed: no enabled, online, writable library has Import enabled.";
             state.import_status_is_error = true;
+        } else {
+            mycds::library::DiscImporter importer;
+            std::size_t imported_count = 0;
+            std::size_t already_exists_count = 0;
+            std::size_t failed_count = 0;
+            bool refresh_selected = (session.library_screen.selected_library_id == "__all__");
+            std::string disc_label;
+            std::string last_error;
+            std::string single_target_name;
+
+            for (auto* target : targets) {
+                single_target_name = target->config.displayName;
+                try {
+                    const auto res = importer.importImage(
+                        *target->library,
+                        mycds::library::ImportOptions{
+                            .descriptorPath = browser.selected_file(),
+                            .enrich = true,
+                        });
+                    if (disc_label.empty()) {
+                        disc_label = (res.performer.empty() ? "Unknown" : res.performer) +
+                            " - " + (res.title.empty() ? res.discUid.substr(0, 8) : res.title);
+                    }
+                    ++imported_count;
+                    if (target->config.libraryId == session.library_screen.selected_library_id) {
+                        refresh_selected = true;
+                    }
+                    try {
+                        (void)session.library_screen.manager.syncLibrary(target->config.libraryId);
+                    } catch (...) {
+                    }
+                } catch (const mycds::library::LibraryError& ex) {
+                    if (ex.kind() == mycds::library::LibraryErrorKind::AlreadyExists) {
+                        ++already_exists_count;
+                    } else {
+                        ++failed_count;
+                        last_error = target->config.displayName + ": " + ex.what();
+                    }
+                } catch (const std::exception& ex) {
+                    ++failed_count;
+                    last_error = target->config.displayName + ": " + ex.what();
+                }
+            }
+
+            if (refresh_selected && !session.library_screen.selected_library_id.empty()) {
+                session.select_managed_library(session.library_screen.selected_library_id);
+            }
+
+            std::size_t skipped_offline = 0;
+            for (const auto& m : session.library_screen.manager.libraries()) {
+                if (m.config.enabled && m.config.importEnabled && !m.isMock &&
+                    (!m.online || (m.library && m.library->getLibraryInfo().readOnly))) {
+                    ++skipped_offline;
+                }
+            }
+
+            std::string summary;
+            if (targets.size() == 1U && imported_count == 1U) {
+                summary = "Imported to '" + single_target_name + "': " + disc_label;
+            } else if (imported_count > 0U) {
+                summary = "Imported to " + std::to_string(imported_count) + " " +
+                    (imported_count == 1U ? "library" : "libraries");
+                if (!disc_label.empty()) summary += ": " + disc_label;
+            } else if (already_exists_count > 0U && failed_count == 0U) {
+                summary = "Already exists in " + std::to_string(already_exists_count) + " " +
+                    (already_exists_count == 1U ? "library" : "libraries");
+            } else {
+                summary = "Import failed";
+            }
+
+            std::string details;
+            if (imported_count > 0U && already_exists_count > 0U) {
+                details += std::to_string(already_exists_count) + " already existed";
+            }
+            if (failed_count > 0U) {
+                if (!details.empty()) details += ", ";
+                details += std::to_string(failed_count) + " failed (" + last_error + ")";
+            }
+            if (skipped_offline > 0U) {
+                if (!details.empty()) details += ", ";
+                details += std::to_string(skipped_offline) + " offline/read-only skipped";
+            }
+            if (!details.empty()) {
+                summary += " [" + details + "]";
+            }
+
+            state.import_status = std::move(summary);
+            state.import_status_is_error = (failed_count > 0U && imported_count == 0U);
         }
+    }
+    if (can_load && !has_import_target && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("Enable the 'Import' flag on at least one online writable library in Settings.");
     }
     cur_x += kImportBtnW + 12.0f;
 

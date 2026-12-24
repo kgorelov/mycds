@@ -18,6 +18,7 @@ struct ManagedLibraryConfig {
     std::string path{};
     std::string displayName{};
     bool enabled{true};
+    bool importEnabled{false};
 };
 
 struct ManagedLibrary {
@@ -42,14 +43,16 @@ public:
         std::string_view display_name = {},
         bool create_if_missing = false,
         std::string_view library_id_hint = {},
-        bool enabled = true);
+        bool enabled = true,
+        bool import_enabled = false);
 
     /// Registers a mock (in-memory sample) library. Generates a unique UUIDv4
     /// if `library_id_hint` is empty.
     ManagedLibrary& addMockLibrary(
         std::string_view display_name = {},
         std::string_view library_id_hint = {},
-        bool enabled = true);
+        bool enabled = true,
+        bool import_enabled = false);
 
     /// Registers a pre-constructed ILibrary instance (e.g. MockLibrary).
     ManagedLibrary& registerLibraryInstance(
@@ -65,8 +68,16 @@ public:
     /// Updates a library's enabled flag. Returns true if found.
     bool setLibraryEnabled(std::string_view library_id, bool enabled);
 
+    /// Updates a library's import flag. Returns true if found.
+    bool setLibraryImportEnabled(std::string_view library_id, bool import_enabled);
+
     /// Updates a library's display name. Returns true if found.
     bool renameLibrary(std::string_view library_id, std::string_view display_name);
+
+    /// Returns all libraries eligible as disc import targets (enabled, import flag set,
+    /// online, non-mock, and writable).
+    [[nodiscard]] std::vector<ManagedLibrary*> importTargetLibraries();
+    [[nodiscard]] std::vector<const ManagedLibrary*> importTargetLibraries() const;
 
     /// Re-checks mount availability for all registered local libraries.
     void refreshOnlineStatus();

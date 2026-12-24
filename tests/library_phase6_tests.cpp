@@ -92,9 +92,9 @@ TEST(LibraryPhase6Test, AppSettingsRoundTripsConfiguredLibraries) {
     AppSettings saved{};
     saved.active_library_id = "lib-uuid-2";
     saved.libraries = std::vector<ConfiguredLibrary>{
-        {.library_id = "lib-uuid-1", .type = mycds::library::LibraryType::LocalFilesystem, .path = "/mnt/hdd1/MyCDs", .display_name = "Main HDD", .enabled = true},
-        {.library_id = "lib-uuid-2", .type = mycds::library::LibraryType::LocalFilesystem, .path = "/mnt/usb/Travel", .display_name = "Travel SSD", .enabled = false},
-        {.library_id = "00000000-0000-4000-8000-000000000001", .type = mycds::library::LibraryType::Mock, .path = "", .display_name = "My Mock", .enabled = false},
+        {.library_id = "lib-uuid-1", .type = mycds::library::LibraryType::LocalFilesystem, .path = "/mnt/hdd1/MyCDs", .display_name = "Main HDD", .enabled = true, .import_enabled = true},
+        {.library_id = "lib-uuid-2", .type = mycds::library::LibraryType::LocalFilesystem, .path = "/mnt/usb/Travel", .display_name = "Travel SSD", .enabled = false, .import_enabled = false},
+        {.library_id = "00000000-0000-4000-8000-000000000001", .type = mycds::library::LibraryType::Mock, .path = "", .display_name = "My Mock", .enabled = false, .import_enabled = false},
     };
     ASSERT_TRUE(save_app_settings(cfg_path, saved));
 
@@ -107,13 +107,16 @@ TEST(LibraryPhase6Test, AppSettingsRoundTripsConfiguredLibraries) {
     EXPECT_EQ((*loaded.libraries)[0].path, "/mnt/hdd1/MyCDs");
     EXPECT_EQ((*loaded.libraries)[0].display_name, "Main HDD");
     EXPECT_TRUE((*loaded.libraries)[0].enabled);
+    EXPECT_TRUE((*loaded.libraries)[0].import_enabled);
     EXPECT_EQ((*loaded.libraries)[1].library_id, "lib-uuid-2");
     EXPECT_EQ((*loaded.libraries)[1].type, mycds::library::LibraryType::LocalFilesystem);
     EXPECT_FALSE((*loaded.libraries)[1].enabled);
+    EXPECT_FALSE((*loaded.libraries)[1].import_enabled);
     EXPECT_EQ((*loaded.libraries)[2].library_id, "00000000-0000-4000-8000-000000000001");
     EXPECT_EQ((*loaded.libraries)[2].type, mycds::library::LibraryType::Mock);
     EXPECT_EQ((*loaded.libraries)[2].display_name, "My Mock");
     EXPECT_FALSE((*loaded.libraries)[2].enabled);
+    EXPECT_FALSE((*loaded.libraries)[2].import_enabled);
 }
 
 TEST(LibraryPhase6Test, LibraryManagerHandlesOfflineDriveFallbackAndAggregation) {
@@ -411,6 +414,56 @@ TEST(LibraryPhase6Test, MockLibraryBehavesUniformlyAddRemoveDisableAndPersist) {
         EXPECT_TRUE(session.library_screen.selected_library_id.empty());
         EXPECT_TRUE(session.library_screen.catalog.entries().empty());
     }
+}
+
+TEST(LibraryPhase6Test, ImportTargetLibrariesRespectImportEnabledOnlineAndMock) {
+    ScopedTempDir tmp("import_targets");
+    const fs::path cache_root = tmp.path() / "cache";
+    const fs::path lib1_root = tmp.path() / "lib1";
+    const fs::path lib2_root = tmp.path() / "lib2";
+    const fs::path lib3_root = tmp.path() / "lib3";
+    const fs::path lib4_root = tmp.path() / "lib4";
+    const fs::path lib4_moved = tmp.path() / "lib4_unmounted";
+
+    mycds::library::LibraryManager manager(cache_root);
+    // Mock library with importEnabled=true must still be excluded.
+    (void)manager.addMockLibrary("Mock Lib", {}, true, true);
+
+    const std::string id1 =
+        manager.addOrOpenLocalLibrary(lib1_root, "Target 1", true, {}, true, true).config.libraryId;
+    const std::string id2 =
+        manager.addOrOpenLocalLibrary(lib2_root, "Not Import", true, {}, true, false).config.libraryId;
+    const std::string id3 =
+        manager.addOrOpenLocalLibrary(lib3_root, "Disabled Import", true, {}, false, true).config.libraryId;
+    const std::string id4 =
+        manager.addOrOpenLocalLibrary(lib4_root, "Offline Import", true, {}, true, true).config.libraryId;
+
+    // Unmount lib4.
+    fs::rename(lib4_root, lib4_moved);
+    manager.refreshOnlineStatus();
+
+    const auto targets = manager.importTargetLibraries();
+    ASSERT_EQ(targets.size(), 1U);
+    EXPECT_EQ(targets[0]->config.libraryId, id1);
+
+    // Enable import on lib2 -> both id1 and id2 are targeted.
+    EXPECT_TRUE(manager.setLibraryImportEnabled(id2, true));
+    EXPECT_FALSE(manager.setLibraryImportEnabled("missing-id", true));
+    const auto updated_targets = manager.importTargetLibraries();
+    ASSERT_EQ(updated_targets.size(), 2U);
+    EXPECT_EQ(updated_targets[0]->config.libraryId, id1);
+    EXPECT_EQ(updated_targets[1]->config.libraryId, id2);
+
+    // Re-enabling id3 adds it to targets as well.
+    EXPECT_TRUE(manager.setLibraryEnabled(id3, true));
+    EXPECT_EQ(manager.importTargetLibraries().size(), 3U);
+
+    // Remounting id4 adds it too.
+    fs::rename(lib4_moved, lib4_root);
+    manager.refreshOnlineStatus();
+    const auto all_targets = manager.importTargetLibraries();
+    ASSERT_EQ(all_targets.size(), 4U);
+    EXPECT_EQ(all_targets[3]->config.libraryId, id4);
 }
 
 } // namespace

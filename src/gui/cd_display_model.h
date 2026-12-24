@@ -127,6 +127,7 @@ struct ConfiguredLibrary {
     std::string path{};
     std::string display_name{};
     bool enabled{true};
+    bool import_enabled{false};
 };
 
 struct LibraryQueueItem {

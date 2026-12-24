@@ -49,7 +49,8 @@ ManagedLibrary& LibraryManager::addOrOpenLocalLibrary(
     std::string_view display_name,
     bool create_if_missing,
     std::string_view library_id_hint,
-    bool enabled) {
+    bool enabled,
+    bool import_enabled) {
     std::error_code ec;
     const bool path_exists = std::filesystem::exists(path, ec) && std::filesystem::is_directory(path, ec);
 
@@ -88,6 +89,7 @@ ManagedLibrary& LibraryManager::addOrOpenLocalLibrary(
         .path = path.string(),
         .displayName = !display_name.empty() ? std::string(display_name) : info.displayName,
         .enabled = enabled,
+        .importEnabled = import_enabled,
     };
 
     auto cache = std::make_shared<LibraryMetadataCache>(cfg.libraryId, cache_root_);
@@ -114,7 +116,8 @@ ManagedLibrary& LibraryManager::addOrOpenLocalLibrary(
 ManagedLibrary& LibraryManager::addMockLibrary(
     std::string_view display_name,
     std::string_view library_id_hint,
-    bool enabled) {
+    bool enabled,
+    bool import_enabled) {
     const std::string id = library_id_hint.empty()
         ? generate_uuid_v4()
         : std::string(library_id_hint);
@@ -126,6 +129,7 @@ ManagedLibrary& LibraryManager::addMockLibrary(
     entry.config.type = LibraryType::Mock;
     entry.config.displayName = name;
     entry.config.enabled = enabled;
+    entry.config.importEnabled = import_enabled;
     return entry;
 }
 
@@ -188,6 +192,43 @@ bool LibraryManager::setLibraryEnabled(std::string_view library_id, bool enabled
     }
     m->config.enabled = enabled;
     return true;
+}
+
+bool LibraryManager::setLibraryImportEnabled(std::string_view library_id, bool import_enabled) {
+    ManagedLibrary* m = findById(library_id);
+    if (!m) {
+        return false;
+    }
+    m->config.importEnabled = import_enabled;
+    return true;
+}
+
+std::vector<ManagedLibrary*> LibraryManager::importTargetLibraries() {
+    std::vector<ManagedLibrary*> out;
+    for (auto& m : libraries_) {
+        if (!m.config.enabled || !m.config.importEnabled || !m.online || m.isMock || !m.library) {
+            continue;
+        }
+        if (m.library->getLibraryInfo().readOnly) {
+            continue;
+        }
+        out.push_back(&m);
+    }
+    return out;
+}
+
+std::vector<const ManagedLibrary*> LibraryManager::importTargetLibraries() const {
+    std::vector<const ManagedLibrary*> out;
+    for (const auto& m : libraries_) {
+        if (!m.config.enabled || !m.config.importEnabled || !m.online || m.isMock || !m.library) {
+            continue;
+        }
+        if (m.library->getLibraryInfo().readOnly) {
+            continue;
+        }
+        out.push_back(&m);
+    }
+    return out;
 }
 
 bool LibraryManager::renameLibrary(std::string_view library_id, std::string_view display_name) {

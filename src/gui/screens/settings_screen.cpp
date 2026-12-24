@@ -241,6 +241,7 @@ void open_add_library_dialog(GuiSessionState& session) {
     dlg.library_type_idx = 0;
     dlg.name_buf[0] = '\0';
     dlg.enabled = true;
+    dlg.import_enabled = false;
     dlg.error_message.clear();
     dlg.parent_selected = false;
     dlg.icon_view = (session.model.app_settings().file_browser_view == FileBrowserViewMode::Icons);
@@ -268,6 +269,7 @@ void open_edit_library_dialog(GuiSessionState& session, const mycds::library::Ma
     std::snprintf(dlg.name_buf, sizeof(dlg.name_buf), "%s", entry.config.displayName.c_str());
     std::snprintf(dlg.path_buf, sizeof(dlg.path_buf), "%s", entry.config.path.c_str());
     dlg.enabled = entry.config.enabled;
+    dlg.import_enabled = entry.config.importEnabled;
     dlg.error_message.clear();
     dlg.parent_selected = false;
     dlg.icon_view = (session.model.app_settings().file_browser_view == FileBrowserViewMode::Icons);
@@ -341,6 +343,7 @@ void commit_library_dialog(
                 if (path_unchanged) {
                     manager.renameLibrary(dlg.editing_library_id, dlg.name_buf);
                     manager.setLibraryEnabled(dlg.editing_library_id, dlg.enabled);
+                    manager.setLibraryImportEnabled(dlg.editing_library_id, dlg.import_enabled);
                     state.selected_library_id = dlg.editing_library_id;
                     refresh_active_library_after_change(session, dlg.editing_library_id, dlg.enabled);
                     state.status_message = "Updated library settings.";
@@ -358,7 +361,7 @@ void commit_library_dialog(
                         (session.library_screen.selected_library_id == dlg.editing_library_id);
                     manager.removeLibrary(dlg.editing_library_id);
                     auto& entry = manager.addOrOpenLocalLibrary(
-                        target_path, dlg.name_buf, should_create, {}, dlg.enabled);
+                        target_path, dlg.name_buf, should_create, {}, dlg.enabled, dlg.import_enabled);
                     state.selected_library_id = entry.config.libraryId;
                     if (was_active) {
                         if (entry.config.enabled) {
@@ -382,7 +385,7 @@ void commit_library_dialog(
                     (inspection.status == mycds::library::LocalLibraryPathStatus::EmptyDirectory &&
                      create_if_empty);
                 auto& entry = manager.addOrOpenLocalLibrary(
-                    target_path, dlg.name_buf, should_create, {}, dlg.enabled);
+                    target_path, dlg.name_buf, should_create, {}, dlg.enabled, dlg.import_enabled);
                 state.selected_library_id = entry.config.libraryId;
                 refresh_active_library_after_change(session, entry.config.libraryId, entry.config.enabled);
                 state.status_message = should_create
@@ -623,14 +626,24 @@ void RenderAddEditLibraryDialog(
         ImGui::Spacing();
 
         // 2. Display Name
+        const bool is_mock_type = (dlg.library_type_idx == 1);
+        if (is_mock_type) {
+            dlg.import_enabled = false;
+        }
         DrawBoldSettingLabel("Name:");
-        ImGui::SetNextItemWidth(std::max(220.0f, ImGui::GetContentRegionAvail().x - 120.0f));
+        ImGui::SetNextItemWidth(std::max(180.0f, ImGui::GetContentRegionAvail().x - 210.0f));
         ImGui::InputTextWithHint("##LibDlgName", "Display Name (optional)", dlg.name_buf, sizeof(dlg.name_buf));
         ImGui::SameLine();
         ImGui::Checkbox("Enabled", &dlg.enabled);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(is_mock_type);
+        ImGui::Checkbox("Import", &dlg.import_enabled);
+        ImGui::EndDisabled();
+        if (is_mock_type && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Mock libraries cannot receive disc imports.");
+        }
         ImGui::Spacing();
 
-        const bool is_mock_type = (dlg.library_type_idx == 1);
         bool can_submit = false;
         ImVec4 status_col = theme.content.text_secondary;
         std::string status_text;
@@ -739,14 +752,15 @@ void RenderLibrariesSettingsTab(GuiSessionState& session, AppSettings& settings,
     const float btn_row_h = 40.0f;
     const float table_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - btn_row_h - 8.0f);
 
-    if (ImGui::BeginTable("##LibrariesTable", 4,
+    if (ImGui::BeginTable("##LibrariesTable", 5,
                           ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
                               ImGuiTableFlags_BordersOuter | ImGuiTableFlags_ScrollY,
                           ImVec2(0.0f, table_h))) {
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 0.28f);
-        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 76.0f);
-        ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 92.0f);
-        ImGui::TableSetupColumn("Location", ImGuiTableColumnFlags_WidthStretch, 0.52f);
+        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 72.0f);
+        ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 88.0f);
+        ImGui::TableSetupColumn("Import", ImGuiTableColumnFlags_WidthFixed, 68.0f);
+        ImGui::TableSetupColumn("Location", ImGuiTableColumnFlags_WidthStretch, 0.48f);
         ImGui::TableHeadersRow();
 
         for (std::size_t i = 0; i < libs.size(); ++i) {
@@ -759,13 +773,14 @@ void RenderLibrariesSettingsTab(GuiSessionState& session, AppSettings& settings,
             ImGui::PushID(static_cast<int>(i));
             const std::string display = is_active ? ("* " + m.config.displayName) : m.config.displayName;
             if (ImGui::Selectable(display.c_str(), selected,
-                                  ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
+                                  ImGuiSelectableFlags_SpanAllColumns |
+                                      ImGuiSelectableFlags_AllowDoubleClick |
+                                      ImGuiSelectableFlags_AllowOverlap)) {
                 state.selected_library_id = m.config.libraryId;
                 if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     open_edit_library_dialog(session, m);
                 }
             }
-            ImGui::PopID();
 
             ImGui::TableSetColumnIndex(1);
             ImGui::TextUnformatted(m.isMock ? "Mock" : "Local");
@@ -780,6 +795,27 @@ void RenderLibrariesSettingsTab(GuiSessionState& session, AppSettings& settings,
             }
 
             ImGui::TableSetColumnIndex(3);
+            const bool is_read_only = m.library && m.library->getLibraryInfo().readOnly;
+            const bool import_toggleable = !m.isMock && !is_read_only;
+            bool import_flag = m.config.importEnabled;
+            ImGui::BeginDisabled(!import_toggleable);
+            if (ImGui::Checkbox("##LibImportFlag", &import_flag)) {
+                manager.setLibraryImportEnabled(m.config.libraryId, import_flag);
+                session.sync_configured_libraries_to_settings(settings);
+                changed = true;
+                state.status_message = import_flag
+                    ? ("Enabled import for '" + m.config.displayName + "'.")
+                    : ("Disabled import for '" + m.config.displayName + "'.");
+            }
+            ImGui::EndDisabled();
+            if (!import_toggleable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip(m.isMock
+                    ? "Mock libraries cannot receive disc imports."
+                    : "Read-only libraries cannot receive disc imports.");
+            }
+            ImGui::PopID();
+
+            ImGui::TableSetColumnIndex(4);
             ImGui::TextUnformatted(m.config.path.c_str());
         }
         ImGui::EndTable();

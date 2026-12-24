@@ -87,10 +87,10 @@ void GuiSessionState::load_configured_libraries_from_settings(const AppSettings&
             try {
                 if (cfg.type == mycds::library::LibraryType::Mock) {
                     (void)library_screen.manager.addMockLibrary(
-                        cfg.display_name, cfg.library_id, cfg.enabled);
+                        cfg.display_name, cfg.library_id, cfg.enabled, cfg.import_enabled);
                 } else if (!cfg.path.empty()) {
                     (void)library_screen.manager.addOrOpenLocalLibrary(
-                        cfg.path, cfg.display_name, false, cfg.library_id, cfg.enabled);
+                        cfg.path, cfg.display_name, false, cfg.library_id, cfg.enabled, cfg.import_enabled);
                 }
             } catch (...) {
                 // Keep startup resilient if a configured library cannot be opened.
@@ -133,6 +133,7 @@ void GuiSessionState::sync_configured_libraries_to_settings(AppSettings& setting
             .path = cfg.path,
             .display_name = cfg.displayName,
             .enabled = cfg.enabled,
+            .import_enabled = cfg.importEnabled,
         });
     }
     settings.libraries = std::move(list);

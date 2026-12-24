@@ -871,6 +871,7 @@ AppSettings load_app_settings(const std::filesystem::path& path) {
             if (const auto p = item.get_string("path")) cfg.path = std::string(*p);
             if (const auto name = item.get_string("displayName")) cfg.display_name = std::string(*name);
             cfg.enabled = item.get_bool("enabled").value_or(true);
+            cfg.import_enabled = item.get_bool("import").value_or(false);
             if (!cfg.path.empty() || cfg.type == mycds::library::LibraryType::Mock) {
                 parsed.push_back(std::move(cfg));
             }
@@ -956,6 +957,7 @@ bool save_app_settings(const std::filesystem::path& path, const AppSettings& set
             item.object_val["path"] = mycds::library::JsonValue::make_string(cfg.path);
             item.object_val["displayName"] = mycds::library::JsonValue::make_string(cfg.display_name);
             item.object_val["enabled"] = mycds::library::JsonValue::make_bool(cfg.enabled);
+            item.object_val["import"] = mycds::library::JsonValue::make_bool(cfg.import_enabled);
             libs_arr.array_val.push_back(std::move(item));
         }
         root.object_val["libraries"] = std::move(libs_arr);
