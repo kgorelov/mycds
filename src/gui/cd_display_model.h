@@ -211,6 +211,7 @@ public:
     [[nodiscard]] const std::string& playback_error() const noexcept;
     [[nodiscard]] const std::string& source_path() const noexcept;
     [[nodiscard]] bool source_is_device() const noexcept;
+    [[nodiscard]] const mycds::DiscLayout& disc_layout() const noexcept { return disc_layout_; }
 
     void update(double delta_time_seconds);
 
@@ -227,7 +228,11 @@ public:
 
     void start_recording();
     void stop_recording();
+    void start_recording_external();
+    void set_recording_progress(double fraction);
+    void finish_recording_external();
     [[nodiscard]] bool is_recording() const;
+    [[nodiscard]] bool is_recording_external() const noexcept;
 
     void toggle_shuffle();
     void toggle_repeat();
@@ -308,6 +313,7 @@ private:
     double uptime_seconds_{0.0};
     bool playing_{true};
     bool recording_{false};
+    bool recording_external_{false};
     bool shuffle_{false};
     RepeatMode repeat_mode_{RepeatMode::Off};
     ConnectivityStatus connectivity_{ConnectivityStatus::Connected};

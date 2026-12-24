@@ -1,10 +1,20 @@
 #pragma once
 
+#include <functional>
+#include <string>
+
 #include "cd_display_model.h"
 #include "gui/state/gui_session_state.h"
 #include "imgui.h"
 
 namespace mycds::gui {
+
+struct RecordButtonCallbacks {
+    bool enabled{false};
+    std::string tooltip{};
+    std::function<void()> on_press{};
+    std::function<void()> on_stop{};
+};
 
 /// Renders the hardware-style Hi-Fi CD player controls widget (Phase 2.4).
 /// Features:
@@ -18,6 +28,7 @@ namespace mycds::gui {
 ///     knurled grips, arc ticks, and drag/scroll interaction.
 void RenderCdControls(CdDisplayModel& model, const ImVec2& size = ImVec2(0, 0),
                       SeekHoldTracker* prev_tracker = nullptr,
-                      SeekHoldTracker* next_tracker = nullptr);
+                      SeekHoldTracker* next_tracker = nullptr,
+                      const RecordButtonCallbacks* record_callbacks = nullptr);
 
 } // namespace mycds::gui

@@ -173,6 +173,47 @@ private:
     std::string data_{};
 };
 
+class ProgressRandomAccessStream final : public ILibraryRandomAccessStream {
+public:
+    ProgressRandomAccessStream(
+        ILibraryRandomAccessStream& inner,
+        std::uint64_t base_offset,
+        std::uint64_t grand_total,
+        const std::function<void(std::uint64_t, std::uint64_t)>& on_progress,
+        std::atomic<bool>* cancel_flag)
+        : inner_(inner),
+          base_offset_(base_offset),
+          grand_total_(grand_total),
+          on_progress_(on_progress),
+          cancel_flag_(cancel_flag) {}
+
+    [[nodiscard]] std::string logicalName() const override { return inner_.logicalName(); }
+    [[nodiscard]] std::uint64_t size() const noexcept override { return inner_.size(); }
+
+    std::size_t readAt(std::uint64_t byteOffset, std::span<std::byte> destination) override {
+        if (cancel_flag_ != nullptr && cancel_flag_->load(std::memory_order_relaxed)) {
+            throw LibraryError(LibraryErrorKind::Cancelled, "Import cancelled");
+        }
+        const std::size_t n = inner_.readAt(byteOffset, destination);
+        if (n > 0U && on_progress_) {
+            const std::uint64_t end_pos = base_offset_ + byteOffset + static_cast<std::uint64_t>(n);
+            if (end_pos > reported_max_) {
+                reported_max_ = end_pos;
+                on_progress_(std::min(reported_max_, grand_total_), grand_total_);
+            }
+        }
+        return n;
+    }
+
+private:
+    ILibraryRandomAccessStream& inner_;
+    std::uint64_t base_offset_{0};
+    std::uint64_t grand_total_{0};
+    std::uint64_t reported_max_{0};
+    const std::function<void(std::uint64_t, std::uint64_t)>& on_progress_;
+    std::atomic<bool>* cancel_flag_{nullptr};
+};
+
 /// Rewrites descriptor file references (`FILE` in `.cue`, `FILE`/`DATAFILE`/`AUDIOFILE`
 /// in `.toc`) to normalized library filenames (`disc.<ext>` or `track01.<ext>`, ...) and,
 /// for big-endian raw PCM files referenced via `.cue`, rewrites `BINARY` -> `MOTOROLA` so
@@ -330,6 +371,13 @@ ImportResult DiscImporter::importImage(
             "Unsupported disc descriptor format '" + ext + "' (expected .cue or .toc)");
     }
 
+    auto check_cancelled = [&]() {
+        if (options.cancelFlag != nullptr && options.cancelFlag->load(std::memory_order_relaxed)) {
+            throw LibraryError(LibraryErrorKind::Cancelled, "Import cancelled");
+        }
+    };
+
+    check_cancelled();
     report("Parsing disc descriptor...");
     std::unique_ptr<mycds::DiscSource> source;
     try {
@@ -381,6 +429,7 @@ ImportResult DiscImporter::importImage(
     const LocalCompanionAssets local_assets = scan_local_companion_assets(desc_path, cddb_disc_id);
 
     // 3. Run metadata / artwork / editorial enrichment.
+    check_cancelled();
     EnrichmentResult enriched{};
     if (options.enrich) {
         report("Enriching metadata and artwork...");
@@ -494,7 +543,25 @@ ImportResult DiscImporter::importImage(
         rewrite_descriptor_references(desc_path, desc_fmt, rename_map, big_endian_basenames);
 
     // 5. Execute transactional staging & atomic commit.
+    check_cancelled();
     report("Staging disc files...");
+
+    // Precompute total byte size so onBytesProgress reports a smooth [0..1] fraction.
+    std::uint64_t grand_total_bytes = desc_rewritten
+        ? static_cast<std::uint64_t>(rewritten_desc_bytes.size())
+        : static_cast<std::uint64_t>(fs::file_size(desc_path, ec));
+    for (const auto& [logical_name, file_path] : resolved_data_files) {
+        (void)logical_name;
+        std::error_code sz_ec;
+        const auto sz = fs::file_size(file_path, sz_ec);
+        if (!sz_ec) {
+            grand_total_bytes += static_cast<std::uint64_t>(sz);
+        }
+    }
+    if (options.onBytesProgress) {
+        options.onBytesProgress(0U, grand_total_bytes);
+    }
+
     const TransactionId tx = library.beginTransaction();
     try {
         DiscCreateParams create_params{};
@@ -515,13 +582,17 @@ ImportResult DiscImporter::importImage(
         // Write canonical descriptor file (`disc.cue` or `disc.toc`) with rewritten
         // filenames (and `BINARY` -> `MOTOROLA` for big-endian cdrdao .bin images).
         if (desc_rewritten) {
-            MemoryRandomAccessStream desc_stream(desc_logical_name, rewritten_desc_bytes);
+            MemoryRandomAccessStream raw_desc_stream(desc_logical_name, rewritten_desc_bytes);
+            ProgressRandomAccessStream desc_stream(
+                raw_desc_stream, total_bytes, grand_total_bytes, options.onBytesProgress, options.cancelFlag);
             library.writeDiscDataFile(tx, disc_uid, desc_logical_name, desc_stream);
-            total_bytes += desc_stream.size();
+            total_bytes += raw_desc_stream.size();
         } else {
-            LocalFileRandomAccessStream desc_stream(desc_path, desc_logical_name);
+            LocalFileRandomAccessStream raw_desc_stream(desc_path, desc_logical_name);
+            ProgressRandomAccessStream desc_stream(
+                raw_desc_stream, total_bytes, grand_total_bytes, options.onBytesProgress, options.cancelFlag);
             library.writeDiscDataFile(tx, disc_uid, desc_logical_name, desc_stream);
-            total_bytes += desc_stream.size();
+            total_bytes += raw_desc_stream.size();
         }
         ++copied_files;
 
@@ -529,11 +600,17 @@ ImportResult DiscImporter::importImage(
         std::vector<std::string> logical_data_files;
         logical_data_files.reserve(resolved_data_files.size());
         for (const auto& [logical_name, file_path] : resolved_data_files) {
-            LocalFileRandomAccessStream data_stream(file_path, logical_name);
+            check_cancelled();
+            LocalFileRandomAccessStream raw_data_stream(file_path, logical_name);
+            ProgressRandomAccessStream data_stream(
+                raw_data_stream, total_bytes, grand_total_bytes, options.onBytesProgress, options.cancelFlag);
             library.writeDiscDataFile(tx, disc_uid, logical_name, data_stream);
-            total_bytes += data_stream.size();
+            total_bytes += raw_data_stream.size();
             logical_data_files.push_back(logical_name);
             ++copied_files;
+        }
+        if (options.onBytesProgress) {
+            options.onBytesProgress(total_bytes, std::max(total_bytes, grand_total_bytes));
         }
 
         const AudioEncoding encoding = detect_audio_encoding(desc_fmt, logical_data_files, has_big_endian_pcm);
@@ -574,6 +651,7 @@ ImportResult DiscImporter::importImage(
             }
         }
 
+        check_cancelled();
         report("Committing transaction...");
         const std::uint64_t new_rev = library.commitTransaction(tx);
 

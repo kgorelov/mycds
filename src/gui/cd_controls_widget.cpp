@@ -417,7 +417,8 @@ void RenderHardwareKnob(
 
 void RenderCdControls(CdDisplayModel& model, const ImVec2& size,
                       SeekHoldTracker* prev_tracker,
-                      SeekHoldTracker* next_tracker) {
+                      SeekHoldTracker* next_tracker,
+                      const RecordButtonCallbacks* record_callbacks) {
     SeekHoldTracker local_prev{};
     SeekHoldTracker local_next{};
     SeekHoldTracker& prev_trk = prev_tracker ? *prev_tracker : local_prev;
@@ -544,10 +545,14 @@ void RenderCdControls(CdDisplayModel& model, const ImVec2& size,
                             [&](const ImVec2& c, bool h, bool a) {
                                 DrawStopPictogram(draw_list, c, h, a, theme);
                             })) {
-        model.stop();
+        if (model.is_recording() && record_callbacks && record_callbacks->on_stop) {
+            record_callbacks->on_stop();
+        } else {
+            model.stop();
+        }
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Stop Playback (X)");
+        ImGui::SetTooltip("%s", model.is_recording() ? "Stop Recording (X)" : "Stop Playback (X)");
     }
     current_x += kNormalBtnSize + kBtnGap;
 
@@ -580,25 +585,52 @@ void RenderCdControls(CdDisplayModel& model, const ImVec2& size,
     }
     current_x += kNormalBtnSize + kBtnGap;
 
-    // 6. Record button (disabled in Milestone 1)
+    // 6. Record button (imports open image to all libraries with Import enabled)
     const ImVec2 record_pos(current_x, btn_start_y);
     {
+        const bool is_rec = model.is_recording();
+        const bool can_press = is_rec || (record_callbacks && record_callbacks->enabled);
+
         ImGui::SetCursorScreenPos(record_pos);
         const ImVec2 btn_sz(kNormalBtnSize, kNormalBtnSize);
         ImGui::InvisibleButton("##BtnRecord", btn_sz);
         const bool rec_hovered = ImGui::IsItemHovered();
+        const bool rec_active = can_press && ImGui::IsItemActive();
+        const bool rec_clicked = can_press && ImGui::IsItemClicked(ImGuiMouseButton_Left);
+
+        if (rec_clicked) {
+            if (is_rec) {
+                if (record_callbacks && record_callbacks->on_stop) {
+                    record_callbacks->on_stop();
+                } else {
+                    model.stop_recording();
+                }
+            } else if (record_callbacks && record_callbacks->on_press) {
+                record_callbacks->on_press();
+            }
+        }
 
         const ImVec2 socket_min(record_pos.x - 2.0f, record_pos.y - 2.0f);
         const ImVec2 socket_max(record_pos.x + btn_sz.x + 2.0f, record_pos.y + btn_sz.y + 2.0f);
         DrawHardwareButtonSocket(draw_list, socket_min, socket_max, theme);
-        DrawButtonBrushedFace(draw_list, record_pos, ImVec2(record_pos.x + btn_sz.x, record_pos.y + btn_sz.y),
-                              WidgetState{.enabled = false, .hovered = false, .pressed = false, .active = false},
-                              theme);
+        const ImVec2 offset = rec_active ? ImVec2(1.5f, 1.5f) : ImVec2(0.0f, 0.0f);
+        const ImVec2 r_min(record_pos.x + offset.x, record_pos.y + offset.y);
+        const ImVec2 r_max(record_pos.x + btn_sz.x + offset.x, record_pos.y + btn_sz.y + offset.y);
+        DrawButtonBrushedFace(
+            draw_list, r_min, r_max,
+            WidgetState{.enabled = can_press, .hovered = can_press && rec_hovered, .pressed = rec_active, .active = is_rec},
+            theme);
 
-        const ImVec2 icon_center(record_pos.x + btn_sz.x * 0.5f, record_pos.y + btn_sz.y * 0.5f);
-        DrawRecordPictogram(draw_list, icon_center, false, false, false, theme, false);
+        const ImVec2 icon_center((r_min.x + r_max.x) * 0.5f, (r_min.y + r_max.y) * 0.5f);
+        DrawRecordPictogram(draw_list, icon_center, is_rec, can_press && rec_hovered, rec_active, theme, can_press);
         if (rec_hovered) {
-            ImGui::SetTooltip("Record CD to Library (Disabled — coming in a future milestone)");
+            const char* tip = "Record Image to Library";
+            if (is_rec) {
+                tip = "Recording to Library... (Click or press Stop to cancel)";
+            } else if (record_callbacks && !record_callbacks->tooltip.empty()) {
+                tip = record_callbacks->tooltip.c_str();
+            }
+            ImGui::SetTooltip("%s", tip);
         }
     }
     current_x += kNormalBtnSize + 10.0f;

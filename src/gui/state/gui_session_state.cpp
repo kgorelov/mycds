@@ -1,11 +1,30 @@
 #include "gui/state/gui_session_state.h"
 
+#include "library/disc_identity.hpp"
+#include "library/disc_importer.hpp"
+#include "library/library_error.hpp"
 #include "library/mock_library.hpp"
+#include "source/image_source.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <thread>
 #include <utility>
 
 namespace mycds::gui {
+
+struct GuiSessionState::RecordImportJob {
+    bool active{false};
+    std::atomic<bool> done{false};
+    std::atomic<bool> cancel_requested{false};
+    std::atomic<std::uint32_t> progress_bp{0}; // 0..10000 basis points
+    std::thread worker{};
+    std::mutex mutex{};
+    std::vector<std::string> touched_library_ids{};
+    std::string result_summary{};
+    bool result_is_error{false};
+};
 
 GuiSessionState::GuiSessionState()
     : model() {
@@ -19,6 +38,345 @@ GuiSessionState::GuiSessionState(mycds::PlaybackControllerConfig controller_conf
     auto mock_lib = mycds::library::create_default_mock_library();
     library_screen.manager.registerLibraryInstance(mock_lib, true);
     set_active_library(std::move(mock_lib), nullptr);
+}
+
+GuiSessionState::~GuiSessionState() {
+    cancel_record_import();
+}
+
+bool GuiSessionState::is_record_import_active() const noexcept {
+    return record_job_ && record_job_->active;
+}
+
+void GuiSessionState::invalidate_record_check_cache() noexcept {
+    record_check_key_.clear();
+}
+
+bool GuiSessionState::can_record_current_disc(std::string* out_reason) const {
+    auto set_reason = [&](const std::string& msg) {
+        if (out_reason) *out_reason = msg;
+    };
+
+    if (is_record_import_active()) {
+        set_reason("Recording to Library... (Click or press Stop to cancel)");
+        return false;
+    }
+    if (!model.has_real_source() || !model.has_disc()) {
+        set_reason("Load a disc image to record to library");
+        return false;
+    }
+    if (model.source_is_device()) {
+        set_reason("Physical CD ripping is not yet implemented");
+        return false;
+    }
+
+    const auto targets = library_screen.manager.importTargetLibraries();
+    if (targets.empty()) {
+        set_reason("Enable 'Import' on at least one online writable library in Settings");
+        return false;
+    }
+
+    const std::string& src_path = model.source_path();
+    const auto& layout = model.disc_layout();
+    std::string toc_sig;
+    try {
+        toc_sig = mycds::library::compute_toc_signature(layout.discInfo, layout.tracks);
+    } catch (...) {
+        set_reason("Cannot compute disc signature");
+        return false;
+    }
+
+    std::string cache_key = src_path + "|" + toc_sig;
+    for (const auto* t : targets) {
+        cache_key += "|" + t->config.libraryId;
+    }
+    if (cache_key == record_check_key_) {
+        set_reason(record_check_cached_reason_);
+        return record_check_cached_result_;
+    }
+
+    record_check_key_ = cache_key;
+    std::error_code ec;
+    if (src_path.empty() || !std::filesystem::exists(src_path, ec) ||
+        !std::filesystem::is_regular_file(src_path, ec)) {
+        record_check_cached_result_ = false;
+        record_check_cached_reason_ = "Already in library";
+        set_reason(record_check_cached_reason_);
+        return false;
+    }
+
+    std::size_t missing_count = 0;
+    for (const auto* t : targets) {
+        try {
+            if (t->library && t->library->findDiscsByToc(toc_sig).empty()) {
+                ++missing_count;
+            }
+        } catch (...) {
+            ++missing_count;
+        }
+    }
+
+    if (missing_count == 0U) {
+        record_check_cached_result_ = false;
+        record_check_cached_reason_ = (targets.size() == 1U)
+            ? ("Already in library '" + targets.front()->config.displayName + "'")
+            : "Already in all import libraries";
+        set_reason(record_check_cached_reason_);
+        return false;
+    }
+
+    record_check_cached_result_ = true;
+    record_check_cached_reason_ = (missing_count == 1U)
+        ? "Record Image to Library"
+        : ("Record Image to " + std::to_string(missing_count) + " Libraries");
+    set_reason(record_check_cached_reason_);
+    return true;
+}
+
+bool GuiSessionState::start_record_import(
+    const std::filesystem::path& descriptor_path,
+    bool close_eject_menu) {
+    if (is_record_import_active()) {
+        return false;
+    }
+
+    std::error_code ec;
+    if (descriptor_path.empty() || !std::filesystem::exists(descriptor_path, ec) ||
+        !std::filesystem::is_regular_file(descriptor_path, ec)) {
+        image_screen.import_status = "Import failed: file not found.";
+        image_screen.import_status_is_error = true;
+        return false;
+    }
+
+    library_screen.manager.refreshOnlineStatus();
+    const auto raw_targets = library_screen.manager.importTargetLibraries();
+    if (raw_targets.empty()) {
+        image_screen.import_status = "Import failed: no enabled, online, writable library has Import enabled.";
+        image_screen.import_status_is_error = true;
+        return false;
+    }
+
+    struct TargetCopy {
+        std::shared_ptr<mycds::library::ILibrary> library{};
+        std::string library_id{};
+        std::string display_name{};
+    };
+    std::vector<TargetCopy> targets;
+    targets.reserve(raw_targets.size());
+    for (auto* t : raw_targets) {
+        targets.push_back(TargetCopy{
+            .library = t->library,
+            .library_id = t->config.libraryId,
+            .display_name = t->config.displayName,
+        });
+    }
+
+    // Ensure the image is open on the main deck so its real tracks/title/duration
+    // appear while the red counter scans through the disc.
+    if (model.source_path() != descriptor_path.string()) {
+        try {
+            auto src = mycds::open_image_source(descriptor_path.string());
+            std::string open_err;
+            if (!model.open_disc_source(std::move(src), &open_err)) {
+                image_screen.import_status = "Import failed: " + open_err;
+                image_screen.import_status_is_error = true;
+                return false;
+            }
+        } catch (const std::exception& ex) {
+            image_screen.import_status = std::string("Import failed: ") + ex.what();
+            image_screen.import_status_is_error = true;
+            return false;
+        }
+    }
+
+    if (close_eject_menu) {
+        model.close_eject_menu();
+    }
+    model.start_recording_external();
+
+    auto job = std::make_unique<RecordImportJob>();
+    job->active = true;
+    RecordImportJob* job_ptr = job.get();
+
+    const std::filesystem::path desc_copy = descriptor_path;
+    const std::size_t target_count = targets.size();
+    job->worker = std::thread([job_ptr, desc_copy, targets = std::move(targets), target_count]() {
+        mycds::library::DiscImporter importer;
+        std::size_t imported_count = 0;
+        std::size_t already_exists_count = 0;
+        std::size_t failed_count = 0;
+        bool cancelled = false;
+        std::string disc_label;
+        std::string last_error;
+        std::string single_name;
+        std::vector<std::string> touched;
+
+        for (std::size_t i = 0; i < target_count; ++i) {
+            if (job_ptr->cancel_requested.load(std::memory_order_relaxed)) {
+                cancelled = true;
+                break;
+            }
+            const auto& target = targets[i];
+            single_name = target.display_name;
+            try {
+                const auto res = importer.importImage(
+                    *target.library,
+                    mycds::library::ImportOptions{
+                        .descriptorPath = desc_copy,
+                        .enrich = true,
+                        .onBytesProgress = [job_ptr, i, target_count](
+                                               std::uint64_t done, std::uint64_t total) {
+                            const double inner = (total > 0U)
+                                ? std::clamp(static_cast<double>(done) / static_cast<double>(total), 0.0, 1.0)
+                                : 1.0;
+                            const double overall =
+                                (static_cast<double>(i) + inner) / static_cast<double>(target_count);
+                            job_ptr->progress_bp.store(
+                                static_cast<std::uint32_t>(std::clamp(overall * 10000.0, 0.0, 10000.0)),
+                                std::memory_order_relaxed);
+                        },
+                        .cancelFlag = &job_ptr->cancel_requested,
+                    });
+                if (disc_label.empty()) {
+                    disc_label = (res.performer.empty() ? "Unknown" : res.performer) +
+                        " - " + (res.title.empty() ? res.discUid.substr(0, 8) : res.title);
+                }
+                ++imported_count;
+                touched.push_back(target.library_id);
+            } catch (const mycds::library::LibraryError& ex) {
+                if (ex.kind() == mycds::library::LibraryErrorKind::Cancelled) {
+                    cancelled = true;
+                    break;
+                }
+                if (ex.kind() == mycds::library::LibraryErrorKind::AlreadyExists) {
+                    ++already_exists_count;
+                } else {
+                    ++failed_count;
+                    last_error = target.display_name + ": " + ex.what();
+                }
+            } catch (const std::exception& ex) {
+                ++failed_count;
+                last_error = target.display_name + ": " + ex.what();
+            }
+            const double overall = static_cast<double>(i + 1U) / static_cast<double>(target_count);
+            job_ptr->progress_bp.store(
+                static_cast<std::uint32_t>(std::clamp(overall * 10000.0, 0.0, 10000.0)),
+                std::memory_order_relaxed);
+        }
+
+        std::string summary;
+        if (cancelled) {
+            summary = "Import cancelled.";
+        } else if (target_count == 1U && imported_count == 1U) {
+            summary = "Imported to '" + single_name + "': " + disc_label;
+        } else if (imported_count > 0U) {
+            summary = "Imported to " + std::to_string(imported_count) + " " +
+                (imported_count == 1U ? "library" : "libraries");
+            if (!disc_label.empty()) summary += ": " + disc_label;
+        } else if (already_exists_count > 0U && failed_count == 0U) {
+            summary = "Already exists in " + std::to_string(already_exists_count) + " " +
+                (already_exists_count == 1U ? "library" : "libraries");
+        } else {
+            summary = "Import failed";
+        }
+
+        std::string details;
+        if (!cancelled) {
+            if (imported_count > 0U && already_exists_count > 0U) {
+                details += std::to_string(already_exists_count) + " already existed";
+            }
+            if (failed_count > 0U) {
+                if (!details.empty()) details += ", ";
+                details += std::to_string(failed_count) + " failed (" + last_error + ")";
+            }
+            if (!details.empty()) {
+                summary += " [" + details + "]";
+            }
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(job_ptr->mutex);
+            job_ptr->touched_library_ids = std::move(touched);
+            job_ptr->result_summary = std::move(summary);
+            job_ptr->result_is_error = (!cancelled && failed_count > 0U && imported_count == 0U);
+        }
+        job_ptr->done.store(true, std::memory_order_release);
+    });
+
+    record_job_ = std::move(job);
+    invalidate_record_check_cache();
+    return true;
+}
+
+void GuiSessionState::cancel_record_import() {
+    if (!record_job_) {
+        return;
+    }
+    record_job_->cancel_requested.store(true, std::memory_order_relaxed);
+    if (record_job_->worker.joinable()) {
+        record_job_->worker.join();
+    }
+    record_job_->active = false;
+    model.finish_recording_external();
+    std::string summary;
+    bool is_err = false;
+    {
+        std::lock_guard<std::mutex> lock(record_job_->mutex);
+        summary = record_job_->result_summary.empty() ? "Import cancelled." : record_job_->result_summary;
+        is_err = record_job_->result_is_error;
+    }
+    image_screen.import_status = std::move(summary);
+    image_screen.import_status_is_error = is_err;
+    record_job_.reset();
+    invalidate_record_check_cache();
+}
+
+void GuiSessionState::poll_record_import() {
+    if (!record_job_ || !record_job_->active) {
+        return;
+    }
+    if (!model.is_recording()) {
+        cancel_record_import();
+        return;
+    }
+    if (record_job_->done.load(std::memory_order_acquire)) {
+        if (record_job_->worker.joinable()) {
+            record_job_->worker.join();
+        }
+        std::vector<std::string> touched;
+        std::string summary;
+        bool is_err = false;
+        {
+            std::lock_guard<std::mutex> lock(record_job_->mutex);
+            touched = std::move(record_job_->touched_library_ids);
+            summary = std::move(record_job_->result_summary);
+            is_err = record_job_->result_is_error;
+        }
+        record_job_.reset();
+        model.finish_recording_external();
+
+        bool refresh_selected = (library_screen.selected_library_id == "__all__" && !touched.empty());
+        for (const auto& id : touched) {
+            if (id == library_screen.selected_library_id) {
+                refresh_selected = true;
+            }
+            try {
+                (void)library_screen.manager.syncLibrary(id);
+            } catch (...) {
+            }
+        }
+        if (refresh_selected && !library_screen.selected_library_id.empty()) {
+            select_managed_library(library_screen.selected_library_id);
+        }
+
+        image_screen.import_status = std::move(summary);
+        image_screen.import_status_is_error = is_err;
+        invalidate_record_check_cache();
+        return;
+    }
+
+    const double frac = static_cast<double>(record_job_->progress_bp.load(std::memory_order_relaxed)) / 10000.0;
+    model.set_recording_progress(frac);
 }
 
 void GuiSessionState::set_active_library(

@@ -497,6 +497,7 @@ int GuiApplication::run() {
         ImGui::NewFrame();
 
         HandlePlayerShortcuts(session, io, running);
+        session.poll_record_import();
         session.model.update(static_cast<double>(io.DeltaTime));
 
         if (now_ticks - last_persist_ticks >= 5000) {

@@ -3,6 +3,7 @@
 #include "library/disc_enrichment.hpp"
 #include "library/library.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -21,6 +22,8 @@ struct ImportOptions {
     bool enrich{true};
     EnrichmentOptions enrichmentOptions{};
     std::function<void(std::string_view status)> onProgress{};
+    std::function<void(std::uint64_t bytesDone, std::uint64_t bytesTotal)> onBytesProgress{};
+    std::atomic<bool>* cancelFlag{nullptr};
 };
 
 struct ImportResult {

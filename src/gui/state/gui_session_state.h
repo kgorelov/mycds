@@ -125,8 +125,24 @@ struct GuiSessionState {
     DiskInfoViewState disk_info_screen{};
     SettingsViewState settings_screen{};
 
+    struct RecordImportJob;
+    std::unique_ptr<RecordImportJob> record_job_{};
+    mutable std::string record_check_key_{};
+    mutable bool record_check_cached_result_{false};
+    mutable std::string record_check_cached_reason_{};
+
     GuiSessionState();
     explicit GuiSessionState(mycds::PlaybackControllerConfig controller_config);
+    ~GuiSessionState();
+    GuiSessionState(const GuiSessionState&) = delete;
+    GuiSessionState& operator=(const GuiSessionState&) = delete;
+
+    [[nodiscard]] bool is_record_import_active() const noexcept;
+    [[nodiscard]] bool can_record_current_disc(std::string* out_reason = nullptr) const;
+    bool start_record_import(const std::filesystem::path& descriptor_path, bool close_eject_menu);
+    void cancel_record_import();
+    void poll_record_import();
+    void invalidate_record_check_cache() noexcept;
 
     void load_persistent_state();
     void save_persistent_state() const;

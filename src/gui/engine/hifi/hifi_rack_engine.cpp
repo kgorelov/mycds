@@ -128,8 +128,16 @@ void HiFiRackEngine::render(GuiSessionState& state, const UiFrameContext& frame)
         RenderCdVolumeMeter(state.model, ImVec2(plan.meter_rect.width, plan.meter_rect.height));
 
         ImGui::SetCursorScreenPos(ImVec2(plan.controls_rect.x, plan.controls_rect.y));
+        RecordButtonCallbacks rec_cb{};
+        rec_cb.enabled = state.can_record_current_disc(&rec_cb.tooltip);
+        rec_cb.on_press = [&state]() {
+            (void)state.start_record_import(state.model.source_path(), false);
+        };
+        rec_cb.on_stop = [&state]() {
+            state.cancel_record_import();
+        };
         RenderCdControls(state.model, ImVec2(plan.controls_rect.width, plan.controls_rect.height),
-                         &state.prev_seek, &state.next_seek);
+                         &state.prev_seek, &state.next_seek, &rec_cb);
 
         if (plan.show_cover) {
             ImGui::SetCursorScreenPos(ImVec2(plan.cover_rect.x, plan.cover_rect.y));

@@ -48,6 +48,10 @@ void HandlePlayerShortcuts(GuiSessionState& session, ImGuiIO& io, bool& running)
 
     for (const auto& binding : kBindings) {
         if (ImGui::IsKeyPressed(binding.key)) {
+            if ((binding.key == ImGuiKey_X || binding.key == ImGuiKey_Escape) &&
+                session.is_record_import_active()) {
+                session.cancel_record_import();
+            }
             binding.action(model);
         }
     }

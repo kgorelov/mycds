@@ -529,6 +529,7 @@ void CdDisplayModel::clear_disc() noexcept {
     connectivity_ = ConnectivityStatus::Connected;
     playing_ = false;
     recording_ = false;
+    recording_external_ = false;
     current_track_index_ = 0;
     track_elapsed_seconds_ = 0.0;
     pending_seek_active_ = false;
@@ -795,6 +796,33 @@ void CdDisplayModel::update(double delta_time_seconds) {
     if (has_real_source_ && controller_) {
         poll_async_cddb_lookup();
 
+        if (recording_) {
+            playing_ = false;
+            reset_volume_levels();
+            if (!recording_external_) {
+                if (tracks_.empty()) {
+                    recording_ = false;
+                    current_track_index_ = 0;
+                    track_elapsed_seconds_ = 0.0;
+                } else {
+                    constexpr double kRecordSeekSpeed = 350.0;
+                    track_elapsed_seconds_ += delta_time_seconds * kRecordSeekSpeed;
+                    const int duration = track_duration_seconds();
+                    if (track_elapsed_seconds_ >= static_cast<double>(duration)) {
+                        if (current_track_index_ + 1 < tracks_.size()) {
+                            ++current_track_index_;
+                            track_elapsed_seconds_ = 0.0;
+                        } else {
+                            recording_ = false;
+                            current_track_index_ = 0;
+                            track_elapsed_seconds_ = 0.0;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
         if (pending_seek_active_) {
             ++pending_seek_idle_frames_;
             if (pending_seek_idle_frames_ >= 2) {
@@ -936,7 +964,9 @@ void CdDisplayModel::update(double delta_time_seconds) {
     }
 
     if (recording_) {
-        if (tracks_.empty()) {
+        if (recording_external_) {
+            // Position is driven externally by set_recording_progress().
+        } else if (tracks_.empty()) {
             recording_ = false;
             current_track_index_ = 0;
             track_elapsed_seconds_ = 0.0;
@@ -1047,6 +1077,7 @@ void CdDisplayModel::pause() {
 
 void CdDisplayModel::stop() {
     recording_ = false;
+    recording_external_ = false;
     playing_ = false;
     pending_seek_active_ = false;
     pending_seek_was_playing_ = false;
@@ -1336,7 +1367,11 @@ void CdDisplayModel::start_recording() {
     if (recording_ || tracks_.empty()) {
         return;
     }
+    if (has_real_source_ && controller_) {
+        controller_->stop();
+    }
     recording_ = true;
+    recording_external_ = false;
     playing_ = false;
     current_track_index_ = 0;
     track_elapsed_seconds_ = 0.0;
@@ -1348,6 +1383,54 @@ void CdDisplayModel::stop_recording() {
         return;
     }
     recording_ = false;
+    recording_external_ = false;
+    current_track_index_ = 0;
+    track_elapsed_seconds_ = 0.0;
+    playing_ = false;
+    reset_volume_levels();
+}
+
+void CdDisplayModel::start_recording_external() {
+    if (has_real_source_ && controller_) {
+        controller_->stop();
+    }
+    recording_ = true;
+    recording_external_ = true;
+    playing_ = false;
+    current_track_index_ = 0;
+    track_elapsed_seconds_ = 0.0;
+    reset_volume_levels();
+}
+
+void CdDisplayModel::set_recording_progress(double fraction) {
+    if (!recording_ || !recording_external_ || tracks_.empty()) {
+        return;
+    }
+    const double clamped = std::clamp(fraction, 0.0, 1.0);
+    double total_sec = 0.0;
+    for (const auto& t : tracks_) {
+        total_sec += static_cast<double>(std::max(0, t.duration_seconds));
+    }
+    if (total_sec <= 0.0) {
+        current_track_index_ = 0;
+        track_elapsed_seconds_ = 0.0;
+        return;
+    }
+    double remaining = clamped * total_sec;
+    for (size_t i = 0; i < tracks_.size(); ++i) {
+        const double dur = static_cast<double>(std::max(0, tracks_[i].duration_seconds));
+        if (remaining < dur || i + 1U == tracks_.size()) {
+            current_track_index_ = i;
+            track_elapsed_seconds_ = std::min(remaining, dur);
+            return;
+        }
+        remaining -= dur;
+    }
+}
+
+void CdDisplayModel::finish_recording_external() {
+    recording_ = false;
+    recording_external_ = false;
     current_track_index_ = 0;
     track_elapsed_seconds_ = 0.0;
     playing_ = false;
@@ -1356,6 +1439,10 @@ void CdDisplayModel::stop_recording() {
 
 bool CdDisplayModel::is_recording() const {
     return recording_;
+}
+
+bool CdDisplayModel::is_recording_external() const noexcept {
+    return recording_external_;
 }
 
 void CdDisplayModel::toggle_shuffle() {

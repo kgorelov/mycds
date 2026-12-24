@@ -15,6 +15,7 @@ enum class LibraryErrorKind {
     CorruptData,          // Checksum mismatch, truncated audio backing file, invalid JSON manifest
     TransactionConflict,  // Optimistic concurrency conflict against concurrent commit
     TransactionClosed,    // Operation on already committed or aborted transaction
+    Cancelled,            // Operation cancelled by caller (e.g. Stop pressed during import/rip)
     IoError               // Underlying filesystem or network transport failure
 };
 

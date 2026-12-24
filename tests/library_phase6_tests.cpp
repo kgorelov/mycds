@@ -466,5 +466,80 @@ TEST(LibraryPhase6Test, ImportTargetLibrariesRespectImportEnabledOnlineAndMock) 
     EXPECT_EQ(all_targets[3]->config.libraryId, id4);
 }
 
+TEST(LibraryPhase6Test, RecordImportRunsAsyncDrivesRedCounterAndDisablesWhenAlreadyImported) {
+    ScopedTempDir tmp("record_import");
+    const fs::path lib_root = tmp.path() / "lib";
+    const fs::path src_dir = tmp.path() / "src";
+    write_cue_image(src_dir, "rec_alb", "Rec Artist", "Rec Album", 24);
+    const fs::path cue_path = src_dir / "rec_alb.cue";
+
+    mycds::PlaybackControllerConfig cfg{};
+    cfg.audioConfig.preferredDriver = "dummy";
+    GuiSessionState session(cfg);
+    session.library_screen.manager.clear();
+    const std::string lib_id =
+        session.library_screen.manager.addOrOpenLocalLibrary(lib_root, "Rec Lib", true, {}, true, true)
+            .config.libraryId;
+    session.select_managed_library(lib_id);
+
+    // Before loading any image, Record is disabled.
+    std::string reason;
+    EXPECT_FALSE(session.can_record_current_disc(&reason));
+
+    // Triggering import from Image/File loads the image, closes eject menu, and enters recording mode.
+    session.model.open_eject_menu();
+    ASSERT_TRUE(session.start_record_import(cue_path, true));
+    EXPECT_FALSE(session.model.is_eject_menu_open());
+    EXPECT_TRUE(session.model.is_recording());
+    EXPECT_TRUE(session.model.is_recording_external());
+    EXPECT_TRUE(session.is_record_import_active());
+
+    // Poll until background import finishes.
+    for (int i = 0; i < 400 && session.is_record_import_active(); ++i) {
+        session.poll_record_import();
+        session.model.update(0.016);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_FALSE(session.is_record_import_active());
+    EXPECT_FALSE(session.model.is_recording());
+    EXPECT_FALSE(session.image_screen.import_status_is_error) << session.image_screen.import_status;
+    EXPECT_EQ(session.library_screen.catalog.entries().size(), 1U);
+
+    // Now that the disc is in all import libraries, Record must be disabled!
+    EXPECT_FALSE(session.can_record_current_disc(&reason));
+    EXPECT_NE(reason.find("Already in"), std::string::npos) << reason;
+}
+
+TEST(LibraryPhase6Test, ExternalRecordingProgressScansAcrossTracks) {
+    mycds::PlaybackControllerConfig cfg{};
+    cfg.audioConfig.preferredDriver = "dummy";
+    CdDisplayModel model(cfg);
+    model.load_disc("Scan Artist", "Scan Album", {
+        {.number = 1, .duration_seconds = 100, .title = "T1"},
+        {.number = 2, .duration_seconds = 100, .title = "T2"},
+    });
+
+    model.start_recording_external();
+    EXPECT_TRUE(model.is_recording());
+    EXPECT_TRUE(model.is_recording_external());
+
+    model.set_recording_progress(0.0);
+    EXPECT_EQ(model.current_track_number(), 1);
+    EXPECT_NEAR(model.track_elapsed_seconds(), 0.0, 0.01);
+
+    model.set_recording_progress(0.25);
+    EXPECT_EQ(model.current_track_number(), 1);
+    EXPECT_NEAR(model.track_elapsed_seconds(), 50.0, 0.01);
+
+    model.set_recording_progress(0.75);
+    EXPECT_EQ(model.current_track_number(), 2);
+    EXPECT_NEAR(model.track_elapsed_seconds(), 50.0, 0.01);
+
+    model.finish_recording_external();
+    EXPECT_FALSE(model.is_recording());
+    EXPECT_EQ(model.current_track_number(), 1);
+    EXPECT_NEAR(model.track_elapsed_seconds(), 0.0, 0.01);
+}
+
 } // namespace
 } // namespace mycds::gui
