@@ -438,7 +438,7 @@ void LibraryCatalogState::load_from_library(
     mycds::library::LibraryMetadataCache* cache) {
     if (cache != nullptr) {
         const auto sync_res = cache->syncFromLibrary(library);
-        load_from_snapshot(sync_res.snapshot);
+        load_from_snapshots({sync_res.snapshot});
         return;
     }
 
@@ -456,43 +456,34 @@ void LibraryCatalogState::load_from_library(
     if (!uids.empty()) {
         snapshot.discs = library.readDiscMetaBatch(uids);
     }
-    load_from_snapshot(snapshot);
-}
-
-void LibraryCatalogState::load_from_snapshot(const mycds::library::LibraryCacheSnapshot& snapshot) {
-    library_id_ = snapshot.libraryInfo.libraryId;
-    library_name_ = snapshot.libraryInfo.displayName;
-    library_online_ = snapshot.libraryInfo.online;
-    catalog_revision_ = snapshot.catalogRevision;
-
-    entries_.clear();
-    entries_.reserve(snapshot.discs.size());
-    for (const auto& disc : snapshot.discs) {
-        entries_.push_back(library_entry_from_disc_record(disc, library_id_));
-    }
-
-    // Keep ordering deterministic by artist then album when loading from map-backed libraries.
-    std::stable_sort(entries_.begin(), entries_.end(),
-                     [](const LibraryEntry& a, const LibraryEntry& b) {
-                         const std::string aa = to_lower_ascii(a.artist);
-                         const std::string ba = to_lower_ascii(b.artist);
-                         if (aa != ba) return aa < ba;
-                         return to_lower_ascii(a.album) < to_lower_ascii(b.album);
-                     });
-
-    if (selected_index_.has_value() && *selected_index_ >= entries_.size()) {
-        selected_index_.reset();
-    }
+    load_from_snapshots({std::move(snapshot)});
 }
 
 void LibraryCatalogState::load_from_snapshots(
     const std::vector<mycds::library::LibraryCacheSnapshot>& snapshots) {
-    library_id_ = "__all__";
-    library_name_ = "All Libraries";
-    library_online_ = false;
-    catalog_revision_ = 0;
-
     entries_.clear();
+    if (snapshots.empty()) {
+        library_id_.clear();
+        library_name_.clear();
+        library_online_ = false;
+        catalog_revision_ = 0;
+        selected_index_.reset();
+        return;
+    }
+
+    if (snapshots.size() == 1U) {
+        const auto& snap = snapshots.front();
+        library_id_ = snap.libraryInfo.libraryId;
+        library_name_ = snap.libraryInfo.displayName;
+        library_online_ = snap.libraryInfo.online;
+        catalog_revision_ = snap.catalogRevision;
+    } else {
+        library_id_ = "__all__";
+        library_name_ = "All Libraries";
+        library_online_ = false;
+        catalog_revision_ = 0;
+    }
+
     for (const auto& snapshot : snapshots) {
         library_online_ = library_online_ || snapshot.libraryInfo.online;
         const std::string& owner_id = snapshot.libraryInfo.libraryId;
@@ -501,6 +492,7 @@ void LibraryCatalogState::load_from_snapshots(
         }
     }
 
+    // Keep ordering deterministic by artist then album across map-backed/aggregated libraries.
     std::stable_sort(entries_.begin(), entries_.end(),
                      [](const LibraryEntry& a, const LibraryEntry& b) {
                          const std::string aa = to_lower_ascii(a.artist);

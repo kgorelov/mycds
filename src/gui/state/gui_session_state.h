@@ -68,14 +68,20 @@ struct ImageBrowserViewState {
 
 struct LibraryScreenViewState {
     mycds::library::LibraryManager manager{};
-    std::shared_ptr<mycds::library::ILibrary> active_library{};
-    std::shared_ptr<mycds::library::LibraryMetadataCache> active_cache{};
     std::string selected_library_id{}; // "__all__" for aggregated view
     std::vector<mycds::library::PlaylistSummary> playlists{};
     LibraryCatalogState catalog{};
     ArtworkTextureCache artwork_textures{};
     std::string active_disc_uid{};
     char search_buf[128]{};
+
+    [[nodiscard]] std::shared_ptr<mycds::library::ILibrary> resolve_library(
+        std::string_view library_id) const;
+    [[nodiscard]] CachedTextureInfo load_entry_artwork(
+        const LibraryEntry& entry,
+        mycds::library::ArtworkRole role,
+        std::uint32_t index,
+        mycds::library::ArtworkVariant variant);
 };
 
 struct DiskInfoViewState {
@@ -160,13 +166,9 @@ struct GuiSessionState {
     void load_persistent_state();
     void save_persistent_state() const;
     void persist_playback_position();
-    void set_active_library(
-        std::shared_ptr<mycds::library::ILibrary> library,
-        std::shared_ptr<mycds::library::LibraryMetadataCache> cache = nullptr);
     void select_managed_library(std::string_view library_id);
     void load_configured_libraries_from_settings(const AppSettings& settings);
     void sync_configured_libraries_to_settings(AppSettings& settings) const;
-    void sync_active_library(mycds::library::LibraryMetadataCache* cache = nullptr);
 };
 
 } // namespace mycds::gui

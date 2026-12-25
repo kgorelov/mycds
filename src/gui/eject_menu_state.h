@@ -120,10 +120,9 @@ public:
         const mycds::library::ILibrary& library,
         mycds::library::LibraryMetadataCache* cache = nullptr);
 
-    /// Populates catalog entries from a previously loaded cache snapshot.
-    void load_from_snapshot(const mycds::library::LibraryCacheSnapshot& snapshot);
-
-    /// Populates aggregated "All Libraries" entries while preserving each disc's owning libraryId.
+    /// Populates catalog entries from one or more per-library cache snapshots.
+    /// Empty = cleared, 1 = single library view, 2+ = aggregated "All Libraries" view
+    /// while preserving each disc's owning libraryId.
     void load_from_snapshots(const std::vector<mycds::library::LibraryCacheSnapshot>& snapshots);
 
     [[nodiscard]] const std::vector<LibraryEntry>& entries() const noexcept;

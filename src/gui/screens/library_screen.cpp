@@ -21,12 +21,7 @@ void RenderLibraryScreen(GuiSessionState& session, bool just_entered, const UiTh
         state.active_disc_uid = entry.discUid;
         session.disk_info_screen.info.sync_from_entry(&entry);
 
-        std::shared_ptr<mycds::library::ILibrary> target_lib = state.active_library;
-        if (!target_lib && !entry.libraryId.empty()) {
-            if (auto* managed = state.manager.findById(entry.libraryId)) {
-                target_lib = managed->library;
-            }
-        }
+        auto target_lib = state.resolve_library(entry.libraryId);
         if (entry.kind == mycds::library::DiscKind::Cdda && target_lib) {
             model.open_library_disc_async(
                 std::move(target_lib),
@@ -332,23 +327,11 @@ void RenderLibraryScreen(GuiSessionState& session, bool just_entered, const UiTh
                 const WidgetState card_state{.enabled = true, .hovered = hovered, .pressed = false, .active = is_selected};
                 CachedTextureInfo cover_tex{};
                 if (entry->hasFrontCover) {
-                    const mycds::library::ILibrary* art_lib = state.active_library.get();
-                    const mycds::library::LibraryMetadataCache* art_cache = state.active_cache.get();
-                    if (!art_lib && !entry->libraryId.empty()) {
-                        if (const auto* managed = state.manager.findById(entry->libraryId)) {
-                            art_lib = managed->library.get();
-                            art_cache = managed->cache.get();
-                        }
-                    }
-                    if (art_lib != nullptr) {
-                        cover_tex = state.artwork_textures.get_or_load(
-                            art_lib,
-                            art_cache,
-                            entry->discUid,
-                            mycds::library::ArtworkRole::FrontCover,
-                            0,
-                            mycds::library::ArtworkVariant::ThumbnailSmall);
-                    }
+                    cover_tex = state.load_entry_artwork(
+                        *entry,
+                        mycds::library::ArtworkRole::FrontCover,
+                        0,
+                        mycds::library::ArtworkVariant::ThumbnailSmall);
                 }
                 if (cover_tex.valid()) {
                     dl->AddRectFilled(case_min, case_max, theme.content.cover_bg, 4.0f);

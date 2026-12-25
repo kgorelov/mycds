@@ -40,18 +40,52 @@ struct GuiSessionState::EnrichmentJob {
     bool failed{false};
 };
 
+std::shared_ptr<mycds::library::ILibrary> LibraryScreenViewState::resolve_library(
+    std::string_view library_id) const {
+    if (library_id.empty()) {
+        return nullptr;
+    }
+    if (const auto* managed = manager.findById(library_id)) {
+        return managed->library;
+    }
+    return nullptr;
+}
+
+CachedTextureInfo LibraryScreenViewState::load_entry_artwork(
+    const LibraryEntry& entry,
+    mycds::library::ArtworkRole role,
+    std::uint32_t index,
+    mycds::library::ArtworkVariant variant) {
+    if (entry.libraryId.empty()) {
+        return {};
+    }
+    const auto* managed = manager.findById(entry.libraryId);
+    if (!managed || !managed->library) {
+        return {};
+    }
+    return artwork_textures.get_or_load(
+        managed->library.get(),
+        managed->cache.get(),
+        entry.discUid,
+        role,
+        index,
+        variant);
+}
+
 GuiSessionState::GuiSessionState()
     : model() {
     auto mock_lib = mycds::library::create_default_mock_library();
-    library_screen.manager.registerLibraryInstance(mock_lib, true);
-    set_active_library(std::move(mock_lib), nullptr);
+    const std::string mock_id = mock_lib->getLibraryInfo().libraryId;
+    library_screen.manager.registerLibraryInstance(std::move(mock_lib), true);
+    select_managed_library(mock_id);
 }
 
 GuiSessionState::GuiSessionState(mycds::PlaybackControllerConfig controller_config)
     : model(std::move(controller_config)) {
     auto mock_lib = mycds::library::create_default_mock_library();
-    library_screen.manager.registerLibraryInstance(mock_lib, true);
-    set_active_library(std::move(mock_lib), nullptr);
+    const std::string mock_id = mock_lib->getLibraryInfo().libraryId;
+    library_screen.manager.registerLibraryInstance(std::move(mock_lib), true);
+    select_managed_library(mock_id);
 }
 
 GuiSessionState::~GuiSessionState() {
@@ -569,37 +603,20 @@ void GuiSessionState::poll_background_enrichment() {
     enrichment_job_ = std::move(job);
 }
 
-void GuiSessionState::set_active_library(
-    std::shared_ptr<mycds::library::ILibrary> library,
-    std::shared_ptr<mycds::library::LibraryMetadataCache> cache) {
-    library_screen.active_library = std::move(library);
-    library_screen.active_cache = std::move(cache);
-    if (library_screen.active_library) {
-        library_screen.selected_library_id =
-            library_screen.active_library->getLibraryInfo().libraryId;
-    } else {
-        library_screen.selected_library_id.clear();
-    }
-    sync_active_library(library_screen.active_cache.get());
-}
-
 void GuiSessionState::select_managed_library(std::string_view library_id) {
     library_screen.manager.refreshOnlineStatus();
     if (library_id.empty()) {
         library_screen.selected_library_id.clear();
-        library_screen.active_library.reset();
-        library_screen.active_cache.reset();
-        library_screen.catalog.load_from_snapshot(mycds::library::LibraryCacheSnapshot{});
+        library_screen.catalog.load_from_snapshots({});
         library_screen.playlists.clear();
         disk_info_screen.info.sync_from_entry(nullptr);
         return;
     }
+
+    std::vector<mycds::library::LibraryCacheSnapshot> snapshots;
+    std::vector<mycds::library::PlaylistSummary> playlists;
     if (library_id == "__all__") {
         library_screen.selected_library_id = "__all__";
-        library_screen.active_library.reset();
-        library_screen.active_cache.reset();
-        std::vector<mycds::library::LibraryCacheSnapshot> snapshots;
-        std::vector<mycds::library::PlaylistSummary> playlists;
         for (const auto& entry : library_screen.manager.libraries()) {
             if (!entry.config.enabled) continue;
             try {
@@ -614,29 +631,24 @@ void GuiSessionState::select_managed_library(std::string_view library_id) {
                 // Skip offline libraries lacking a local cache.
             }
         }
-        library_screen.catalog.load_from_snapshots(snapshots);
-        library_screen.playlists = std::move(playlists);
-        const LibraryEntry* active = library_screen.active_disc_uid.empty()
-            ? library_screen.catalog.find_by_album(model.artist_name(), model.album_title())
-            : library_screen.catalog.find_by_disc_uid(library_screen.active_disc_uid);
-        disk_info_screen.info.sync_from_entry(active);
-        return;
+    } else {
+        auto* managed = library_screen.manager.findById(library_id);
+        if (!managed) {
+            return;
+        }
+        library_screen.selected_library_id = managed->config.libraryId;
+        try {
+            auto sync_res = library_screen.manager.syncLibrary(managed->config.libraryId);
+            sync_res.snapshot.libraryInfo.libraryId = managed->config.libraryId;
+            playlists = sync_res.snapshot.playlists;
+            snapshots.push_back(std::move(sync_res.snapshot));
+        } catch (...) {
+            // Keep view empty if offline without a local cache.
+        }
     }
 
-    auto* managed = library_screen.manager.findById(library_id);
-    if (!managed) {
-        return;
-    }
-    library_screen.selected_library_id = managed->config.libraryId;
-    library_screen.active_library = managed->library;
-    library_screen.active_cache = managed->cache;
-    try {
-        const auto sync_res = library_screen.manager.syncLibrary(managed->config.libraryId);
-        library_screen.catalog.load_from_snapshot(sync_res.snapshot);
-        library_screen.playlists = sync_res.snapshot.playlists;
-    } catch (...) {
-        library_screen.playlists.clear();
-    }
+    library_screen.catalog.load_from_snapshots(snapshots);
+    library_screen.playlists = std::move(playlists);
     const LibraryEntry* active = library_screen.active_disc_uid.empty()
         ? library_screen.catalog.find_by_album(model.artist_name(), model.album_title())
         : library_screen.catalog.find_by_disc_uid(library_screen.active_disc_uid);
@@ -701,30 +713,6 @@ void GuiSessionState::sync_configured_libraries_to_settings(AppSettings& setting
     }
     settings.libraries = std::move(list);
     settings.active_library_id = library_screen.selected_library_id;
-}
-
-void GuiSessionState::sync_active_library(mycds::library::LibraryMetadataCache* cache) {
-    if (!library_screen.active_library) {
-        return;
-    }
-    mycds::library::LibraryMetadataCache* effective_cache =
-        cache != nullptr ? cache : library_screen.active_cache.get();
-    if (effective_cache != nullptr) {
-        const auto res = effective_cache->syncFromLibrary(*library_screen.active_library);
-        library_screen.catalog.load_from_snapshot(res.snapshot);
-        library_screen.playlists = res.snapshot.playlists;
-    } else {
-        library_screen.catalog.load_from_library(*library_screen.active_library, nullptr);
-        try {
-            library_screen.playlists = library_screen.active_library->listPlaylists();
-        } catch (...) {
-            library_screen.playlists.clear();
-        }
-    }
-    const LibraryEntry* active = library_screen.active_disc_uid.empty()
-        ? library_screen.catalog.find_by_album(model.artist_name(), model.album_title())
-        : library_screen.catalog.find_by_disc_uid(library_screen.active_disc_uid);
-    disk_info_screen.info.sync_from_entry(active);
 }
 
 void GuiSessionState::load_persistent_state() {
