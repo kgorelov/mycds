@@ -1,5 +1,6 @@
 #include "library/disc_enrichment.hpp"
 
+#include "library/library_error.hpp"
 #include "library/library_json.hpp"
 #include "metadata/cddb_disc_id.hpp"
 #include "metadata/metadata_matcher.hpp"
@@ -7,11 +8,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <map>
 #include <set>
 #include <sstream>
+#include <thread>
 
 namespace mycds::library {
 
@@ -299,18 +302,34 @@ MusicBrainzLookupResult query_musicbrainz_by_toc(
         return out;
     }
 
-    const HttpResponse resp = http.get(
-        url,
-        options.userAgent,
-        options.connectTimeoutMs,
-        options.requestTimeoutMs);
-    if (resp.statusCode == 404 || !resp.ok()) {
+    HttpResponse resp{};
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        resp = http.get(
+            url,
+            options.userAgent,
+            options.connectTimeoutMs,
+            options.requestTimeoutMs);
+        if (resp.statusCode != 429 && resp.statusCode != 503) {
+            break;
+        }
+        if (attempt == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+        }
+    }
+    if (resp.statusCode == 404) {
         return out;
+    }
+    if (!resp.ok()) {
+        throw LibraryError(
+            LibraryErrorKind::Offline,
+            "MusicBrainz HTTP " + std::to_string(resp.statusCode));
     }
 
     const auto root = parse_json(resp.bodyAsString());
     if (!root.has_value() || root->type != JsonValue::Type::Object) {
-        return out;
+        throw LibraryError(
+            LibraryErrorKind::CorruptData,
+            "Invalid JSON response from MusicBrainz");
     }
     const JsonValue* releases = root->get_array("releases");
     if (!releases || releases->array_val.empty()) {
@@ -397,13 +416,27 @@ std::vector<DiscoveredArtwork> fetch_cover_art_archive(
 
     const std::string index_url =
         "https://coverartarchive.org/release/" + std::string(release_mbid);
-    const HttpResponse index_resp = http.get(
-        index_url,
-        options.userAgent,
-        options.connectTimeoutMs,
-        options.requestTimeoutMs);
-    if (!index_resp.ok()) {
+    HttpResponse index_resp{};
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        index_resp = http.get(
+            index_url,
+            options.userAgent,
+            options.connectTimeoutMs,
+            options.requestTimeoutMs);
+        if (index_resp.statusCode != 429 && index_resp.statusCode != 503) {
+            break;
+        }
+        if (attempt == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+        }
+    }
+    if (index_resp.statusCode == 404) {
         return fetched;
+    }
+    if (!index_resp.ok()) {
+        throw LibraryError(
+            LibraryErrorKind::Offline,
+            "Cover Art Archive HTTP " + std::to_string(index_resp.statusCode));
     }
 
     const auto root = parse_json(index_resp.bodyAsString());

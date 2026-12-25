@@ -10,6 +10,7 @@
 #include "gui/cd_playlist_widget.h"
 #include "gui/cd_ui_style.h"
 #include "gui/cd_volume_meter_widget.h"
+#include "library/disc_enrichment.hpp"
 
 namespace mycds::gui {
 
@@ -142,7 +143,18 @@ void HiFiRackEngine::render(GuiSessionState& state, const UiFrameContext& frame)
         if (plan.show_cover) {
             ImGui::SetCursorScreenPos(ImVec2(plan.cover_rect.x, plan.cover_rect.y));
             CachedTextureInfo cover_tex{};
-            if (state.library_screen.active_library && !state.library_screen.active_disc_uid.empty()) {
+            if (state.cached_enrichment_ && !state.cached_enrichment_toc_sig_.empty()) {
+                for (const auto& art : state.cached_enrichment_->artworks) {
+                    if (art.role == mycds::library::ArtworkRole::FrontCover && !art.data.empty()) {
+                        cover_tex = state.library_screen.artwork_textures.get_or_load_bytes(
+                            "enrich:" + state.cached_enrichment_toc_sig_,
+                            art.data);
+                        break;
+                    }
+                }
+            }
+            if (!cover_tex.valid() &&
+                state.library_screen.active_library && !state.library_screen.active_disc_uid.empty()) {
                 cover_tex = state.library_screen.artwork_textures.get_or_load(
                     state.library_screen.active_library.get(),
                     state.library_screen.active_cache.get(),

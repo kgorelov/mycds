@@ -173,6 +173,59 @@ CachedTextureInfo ArtworkTextureCache::get_or_load(
     }
 }
 
+CachedTextureInfo ArtworkTextureCache::get_or_load_bytes(
+    std::string_view cache_key,
+    std::span<const std::byte> encoded) {
+    if (cache_key.empty() || encoded.empty() || !mycds::library::image_codec_available()) {
+        return {};
+    }
+    if (SDL_GL_GetCurrentContext() == nullptr) {
+        return {};
+    }
+
+    TextureKey key{
+        .libraryId = "__bytes__",
+        .discUid = std::string(cache_key),
+        .role = mycds::library::ArtworkRole::FrontCover,
+        .index = 0,
+        .variant = mycds::library::ArtworkVariant::ThumbnailMedium,
+    };
+
+    if (const auto it = entries_.find(key); it != entries_.end()) {
+        if (it->second.negative_cached || it->second.gl_tex_id == 0) {
+            return {};
+        }
+        return CachedTextureInfo{
+            .texture_id = static_cast<ImTextureID>(static_cast<std::uintptr_t>(it->second.gl_tex_id)),
+            .width = it->second.width,
+            .height = it->second.height,
+        };
+    }
+
+    try {
+        const auto decoded = mycds::library::decode_image_rgba(encoded);
+        const unsigned int gl_id = upload_rgba_texture(decoded);
+        if (gl_id == 0) {
+            entries_[key] = Entry{.negative_cached = true};
+            return {};
+        }
+        entries_[key] = Entry{
+            .gl_tex_id = gl_id,
+            .width = decoded.width,
+            .height = decoded.height,
+            .negative_cached = false,
+        };
+        return CachedTextureInfo{
+            .texture_id = static_cast<ImTextureID>(static_cast<std::uintptr_t>(gl_id)),
+            .width = decoded.width,
+            .height = decoded.height,
+        };
+    } catch (...) {
+        entries_[key] = Entry{.negative_cached = true};
+        return {};
+    }
+}
+
 void ArtworkTextureCache::invalidate_disc(std::string_view disc_uid) {
     for (auto it = entries_.begin(); it != entries_.end();) {
         if (it->first.discUid == disc_uid) {

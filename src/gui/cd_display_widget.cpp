@@ -672,10 +672,7 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
                 break;
             }
             case CloudStatus::Succeeded:
-                is_lit = true;
-                col_core = disp.status_ok.lit_core;
-                col_glow = disp.status_ok.lit_glow;
-                border_col = disp.tile_border_ok;
+                // Green indicator only glows while actively communicating.
                 break;
             case CloudStatus::Failed:
                 is_lit = true;
@@ -737,10 +734,7 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
                 break;
             }
             case CddbStatus::Succeeded:
-                is_lit = true;
-                col_core = disp.status_ok.lit_core;
-                col_glow = disp.status_ok.lit_glow;
-                border_col = disp.tile_border_ok;
+                // Green indicator only glows while actively communicating.
                 break;
             case CddbStatus::Failed:
                 is_lit = true;

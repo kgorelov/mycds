@@ -5,8 +5,10 @@
 #include "library/library_metadata_cache.hpp"
 #include "library/library_types.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -39,6 +41,11 @@ public:
         mycds::library::ArtworkRole role,
         std::uint32_t index,
         mycds::library::ArtworkVariant variant);
+
+    /// Returns a cached (or newly uploaded) OpenGL texture decoded from raw image bytes.
+    [[nodiscard]] CachedTextureInfo get_or_load_bytes(
+        std::string_view cache_key,
+        std::span<const std::byte> encoded);
 
     /// Invalidates all textures for a specific disc (e.g. after artwork update).
     void invalidate_disc(std::string_view disc_uid);
