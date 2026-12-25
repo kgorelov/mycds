@@ -21,6 +21,7 @@
 
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace mycds::library {
@@ -530,11 +531,57 @@ void LocalLibrary::ensureWritable() const {
     }
 }
 
-LocalLibrary::Catalog LocalLibrary::loadCatalogFromDisk() const {
+bool read_catalog_file_stamp(
+    const fs::path& path,
+    std::uint64_t& dev,
+    std::uint64_t& ino,
+    std::uint64_t& size,
+    std::int64_t& mtime_sec,
+    std::int64_t& mtime_nsec) noexcept {
+    struct stat st{};
+    if (::stat(path.c_str(), &st) != 0) {
+        return false;
+    }
+    dev = static_cast<std::uint64_t>(st.st_dev);
+    ino = static_cast<std::uint64_t>(st.st_ino);
+    size = static_cast<std::uint64_t>(st.st_size);
+    mtime_sec = static_cast<std::int64_t>(st.st_mtim.tv_sec);
+    mtime_nsec = static_cast<std::int64_t>(st.st_mtim.tv_nsec);
+    return true;
+}
+
+LocalLibrary::Catalog LocalLibrary::loadCatalogFromDisk(bool bypass_cache) const {
     ensureRootExists();
     const fs::path cat_path = catalogPath();
-    std::error_code ec;
-    if (!fs::exists(cat_path, ec)) {
+
+    const auto read_stamp = [&cat_path]() {
+        CatalogFileStamp stamp{};
+        stamp.valid = read_catalog_file_stamp(
+            cat_path, stamp.dev, stamp.ino, stamp.size, stamp.mtimeSec, stamp.mtimeNsec);
+        return stamp;
+    };
+
+    const auto now = std::chrono::steady_clock::now();
+    if (!bypass_cache) {
+        std::lock_guard<std::mutex> cache_lock(cache_mutex_);
+        if (cache_valid_) {
+            if ((now - cached_at_) < cache_ttl_) {
+                return cached_catalog_;
+            }
+            const CatalogFileStamp cur_stamp = read_stamp();
+            if (cur_stamp.valid && cur_stamp == cached_stamp_) {
+                cached_at_ = now;
+                return cached_catalog_;
+            }
+        }
+    }
+
+    const CatalogFileStamp pre_stamp = read_stamp();
+    if (!pre_stamp.valid) {
+        std::lock_guard<std::mutex> cache_lock(cache_mutex_);
+        cache_valid_ = false;
+        cached_catalog_ = Catalog{};
+        cached_stamp_ = CatalogFileStamp{};
         return Catalog{};
     }
 
@@ -575,6 +622,15 @@ LocalLibrary::Catalog LocalLibrary::loadCatalogFromDisk() const {
             };
         }
     }
+
+    {
+        std::lock_guard<std::mutex> cache_lock(cache_mutex_);
+        cached_catalog_ = cat;
+        cached_stamp_ = pre_stamp;
+        cached_at_ = std::chrono::steady_clock::now();
+        cache_valid_ = true;
+        ++catalog_disk_reads_;
+    }
     return cat;
 }
 
@@ -604,6 +660,33 @@ void LocalLibrary::saveCatalogToDisk(const Catalog& catalog) const {
     root.object_val["playlists"] = std::move(pls_obj);
 
     atomic_write_file(catalogPath(), serialize_json(root));
+
+    CatalogFileStamp stamp{};
+    stamp.valid = read_catalog_file_stamp(
+        catalogPath(), stamp.dev, stamp.ino, stamp.size, stamp.mtimeSec, stamp.mtimeNsec);
+    std::lock_guard<std::mutex> cache_lock(cache_mutex_);
+    cached_catalog_ = catalog;
+    cached_stamp_ = stamp;
+    cached_at_ = std::chrono::steady_clock::now();
+    cache_valid_ = stamp.valid;
+}
+
+void LocalLibrary::setCatalogCacheTtl(std::chrono::milliseconds ttl) noexcept {
+    std::lock_guard<std::mutex> cache_lock(cache_mutex_);
+    cache_ttl_ = (ttl < std::chrono::milliseconds::zero())
+        ? std::chrono::milliseconds::zero()
+        : ttl;
+}
+
+void LocalLibrary::invalidateCatalogCache() noexcept {
+    std::lock_guard<std::mutex> cache_lock(cache_mutex_);
+    cache_valid_ = false;
+    cached_stamp_ = CatalogFileStamp{};
+}
+
+std::uint64_t LocalLibrary::catalogDiskReadCount() const noexcept {
+    std::lock_guard<std::mutex> cache_lock(cache_mutex_);
+    return catalog_disk_reads_;
 }
 
 void LocalLibrary::checkDiscUniqueness(
@@ -650,7 +733,7 @@ RescanReport LocalLibrary::rescan() {
     std::lock_guard<std::mutex> lock(mutex_);
     FlockGuard flock(lockPath());
 
-    const Catalog prev = loadCatalogFromDisk();
+    const Catalog prev = loadCatalogFromDisk(true);
     Catalog rebuilt{};
     rebuilt.catalogRevision = prev.catalogRevision + 1;
     std::size_t skipped = 0;
@@ -1081,7 +1164,7 @@ void LocalLibrary::persistTxManifest(const TransactionState& st) const {
 TransactionId LocalLibrary::beginTransaction() {
     std::lock_guard<std::mutex> lock(mutex_);
     ensureWritable();
-    const Catalog cat = loadCatalogFromDisk();
+    const Catalog cat = loadCatalogFromDisk(true);
     const std::string tx_id = generate_uuid_v4();
     const fs::path tx_dir = stagingRootDir() / tx_id;
     std::error_code ec;
@@ -1559,7 +1642,7 @@ std::uint64_t LocalLibrary::commitTransaction(const TransactionId& tx) {
     } cleanup{this, st.stagingDir};
 
     FlockGuard flock(lockPath());
-    Catalog latest = loadCatalogFromDisk();
+    Catalog latest = loadCatalogFromDisk(true);
 
     // 1. Validate completeness, atomic deduplication, and optimistic concurrency conflicts.
     for (const auto& [uid, op] : st.discOps) {

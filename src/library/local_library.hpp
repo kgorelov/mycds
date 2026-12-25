@@ -86,6 +86,18 @@ public:
     /// Removes inactive staging transaction directories older than `ttl`.
     std::size_t cleanupOrphanStaging(std::chrono::seconds ttl = std::chrono::hours(24));
 
+    /// Default in-memory TTL for cached `.mycds/catalog.json` metadata.
+    static constexpr std::chrono::milliseconds kDefaultCatalogCacheTtl{std::chrono::seconds(60)};
+
+    /// Sets the in-memory TTL for cached `.mycds/catalog.json` metadata.
+    void setCatalogCacheTtl(std::chrono::milliseconds ttl) noexcept;
+
+    /// Forces the next catalog read to re-check `.mycds/catalog.json` on disk.
+    void invalidateCatalogCache() noexcept;
+
+    /// Number of times `.mycds/catalog.json` has been read & parsed from disk (for diagnostics/tests).
+    [[nodiscard]] std::uint64_t catalogDiskReadCount() const noexcept;
+
     // --- ILibrary Identity & Health ---
     [[nodiscard]] LibraryInfo getLibraryInfo() const override;
 
@@ -219,9 +231,20 @@ private:
     [[nodiscard]] std::filesystem::path stagingRootDir() const;
     [[nodiscard]] std::filesystem::path playlistsDir() const;
 
+    struct CatalogFileStamp {
+        bool valid{false};
+        std::uint64_t dev{0};
+        std::uint64_t ino{0};
+        std::uint64_t size{0};
+        std::int64_t mtimeSec{0};
+        std::int64_t mtimeNsec{0};
+
+        bool operator==(const CatalogFileStamp&) const = default;
+    };
+
     void ensureRootExists() const;
     void ensureWritable() const;
-    Catalog loadCatalogFromDisk() const;
+    Catalog loadCatalogFromDisk(bool bypass_cache = false) const;
     void saveCatalogToDisk(const Catalog& catalog) const;
     void checkDiscUniqueness(
         const Catalog& catalog,
@@ -244,6 +267,14 @@ private:
     mutable std::mutex mutex_{};
     LibraryInfo info_{};
     std::map<std::string, TransactionState> transactions_{};
+
+    mutable std::mutex cache_mutex_{};
+    mutable bool cache_valid_{false};
+    mutable Catalog cached_catalog_{};
+    mutable CatalogFileStamp cached_stamp_{};
+    mutable std::chrono::steady_clock::time_point cached_at_{};
+    mutable std::chrono::milliseconds cache_ttl_{kDefaultCatalogCacheTtl};
+    mutable std::uint64_t catalog_disk_reads_{0};
 };
 
 } // namespace mycds::library

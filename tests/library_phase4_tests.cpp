@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -385,6 +386,59 @@ TEST(LocalLibraryTest, RollbackOnTruncatedDataAndFolderCollisionDisambiguation) 
     fs::create_directories(orphan);
     EXPECT_EQ(lib->cleanupOrphanStaging(std::chrono::seconds(0)), 1U);
     EXPECT_FALSE(fs::exists(orphan));
+}
+
+TEST(LocalLibraryTest, CatalogCacheUsesTtlAndFileStampToAvoidRereads) {
+    ScopedTempDir tmp("catalog_cache");
+    const fs::path lib_root = tmp.path() / "lib";
+    auto lib1 = LocalLibrary::create(lib_root, "Cached Lib");
+    auto lib2 = LocalLibrary::open(lib_root);
+    lib1->setCatalogCacheTtl(std::chrono::milliseconds(50));
+
+    // Initial write populates cache without requiring a re-read.
+    const std::uint64_t initial_reads = lib1->catalogDiskReadCount();
+    const auto empty_discs = lib1->listDiscs();
+    EXPECT_TRUE(empty_discs.empty());
+    EXPECT_EQ(lib1->catalogDiskReadCount(), initial_reads);
+
+    // Repeated reads within TTL hit in-memory cache with zero disk reads.
+    (void)lib1->getLibraryInfo();
+    (void)lib1->listDiscRevisions();
+    (void)lib1->listDiscs();
+    EXPECT_EQ(lib1->catalogDiskReadCount(), initial_reads);
+
+    // After TTL expires with an unchanged file stamp, catalog.json is NOT re-read.
+    std::this_thread::sleep_for(std::chrono::milliseconds(70));
+    EXPECT_TRUE(lib1->listDiscs().empty());
+    EXPECT_EQ(lib1->catalogDiskReadCount(), initial_reads);
+
+    // External commit from a second LocalLibrary instance atomically replaces catalog.json.
+    const TransactionId tx = lib2->beginTransaction();
+    const auto params = make_cue_disc_params("Cache Band", "Cache Album", 2005, 8);
+    const std::string uid = lib2->createDisc(tx, params);
+    stage_cue_and_bin(*lib2, tx, uid, make_cue_text("Cache Band", "Cache Album", 8), make_pcm(8));
+    EXPECT_EQ(lib2->commitTransaction(tx), 1U);
+
+    // Within TTL, lib1 still serves its cached snapshot (no stat or read).
+    EXPECT_TRUE(lib1->listDiscs().empty());
+    EXPECT_EQ(lib1->catalogDiskReadCount(), initial_reads);
+
+    // After TTL expires, stamp change (new inode/size/mtime) triggers exactly one reload.
+    std::this_thread::sleep_for(std::chrono::milliseconds(70));
+    const auto updated = lib1->listDiscs();
+    ASSERT_EQ(updated.size(), 1U);
+    EXPECT_EQ(updated[0].title, "Cache Album");
+    EXPECT_EQ(lib1->catalogDiskReadCount(), initial_reads + 1U);
+
+    // Further unchanged reads after expiry stay cached (no additional full reads).
+    std::this_thread::sleep_for(std::chrono::milliseconds(70));
+    EXPECT_EQ(lib1->listDiscs().size(), 1U);
+    EXPECT_EQ(lib1->catalogDiskReadCount(), initial_reads + 1U);
+
+    // Explicit invalidation forces a fresh check on the next read.
+    lib1->invalidateCatalogCache();
+    EXPECT_EQ(lib1->listDiscs().size(), 1U);
+    EXPECT_EQ(lib1->catalogDiskReadCount(), initial_reads + 2U);
 }
 
 } // namespace
