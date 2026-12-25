@@ -189,13 +189,16 @@ LocalCompanionAssets scan_local_companion_assets(
     const fs::path& descriptor_path,
     std::string_view cddb_disc_id) {
     LocalCompanionAssets result{};
-    const fs::path dir = descriptor_path.has_parent_path()
-        ? descriptor_path.parent_path()
-        : fs::current_path();
     std::error_code ec;
+    const bool is_dir = fs::is_directory(descriptor_path, ec);
+    const fs::path dir = is_dir
+        ? descriptor_path
+        : (descriptor_path.has_parent_path() ? descriptor_path.parent_path() : fs::current_path());
 
     // 1. Check adjacent `<stem>.mycds.json` sidecar, then cached CDDB JSON.
-    const fs::path adjacent_sidecar = dir / (descriptor_path.stem().string() + ".mycds.json");
+    const fs::path adjacent_sidecar = is_dir
+        ? (dir / "album.mycds.json")
+        : (dir / (descriptor_path.stem().string() + ".mycds.json"));
     if (mycds::MetadataStore::exists(adjacent_sidecar)) {
         try {
             result.sidecarMetadata = mycds::MetadataStore::loadSidecar(adjacent_sidecar);

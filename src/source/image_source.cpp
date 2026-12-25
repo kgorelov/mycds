@@ -1,9 +1,11 @@
 #include "source/image_source.hpp"
 
 #include "source/cue_image_source.hpp"
+#include "source/cue_parser.hpp"
 #include "source/toc_image_source.hpp"
 
 #include <cctype>
+#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -21,6 +23,21 @@ std::string to_lower_ascii(std::string_view sv) {
 }
 
 std::unique_ptr<DiscSource> create_image_delegate(const std::filesystem::path& image_path) {
+    std::error_code ec;
+    if (std::filesystem::is_directory(image_path, ec)) {
+        try {
+            const std::string cue_text = build_cue_text_from_directory(image_path);
+            std::istringstream iss(cue_text);
+            ParsedCueSheet parsed = parse_cue_stream(iss, image_path, image_path.string());
+            parsed.layout.sourceKind = "Audio Directory";
+            parsed.layout.sourcePath = image_path.string();
+            return std::make_unique<CueImageSource>(std::move(parsed));
+        } catch (const DiscSourceError&) {
+            throw;
+        } catch (const std::exception& ex) {
+            throw DiscSourceError(DiscSourceErrorKind::CorruptImage, ex.what());
+        }
+    }
     const std::string ext = to_lower_ascii(image_path.extension().string());
     if (ext == ".cue") {
         return std::make_unique<CueImageSource>(image_path);

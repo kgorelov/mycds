@@ -516,5 +516,74 @@ TEST(DiscEnrichmentTest, EnrichmentCacheRoundTripsAndSkipsTransientFailures) {
     EXPECT_EQ(loaded->artworks[0].data, full.artworks[0].data);
 }
 
+TEST(DiscImporterTest, LoadsAndImportsAudioDirectoryWithoutCueAndIncludesCover) {
+    ScopedTempDir tmp("audio_dir_import");
+    const fs::path album_dir = tmp.path() / "My Audio Album";
+    const fs::path lib_dir = tmp.path() / "lib";
+    fs::create_directories(album_dir);
+
+    auto write_wav = [](const fs::path& path, const std::vector<std::byte>& pcm) {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        const std::uint32_t data_size = static_cast<std::uint32_t>(pcm.size());
+        const std::uint32_t riff_size = 36U + data_size;
+        auto w16 = [&](std::uint16_t v) { out.write(reinterpret_cast<const char*>(&v), 2); };
+        auto w32 = [&](std::uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
+        out.write("RIFF", 4);
+        w32(riff_size);
+        out.write("WAVEfmt ", 8);
+        w32(16);
+        w16(1); // PCM
+        w16(2); // stereo
+        w32(44100);
+        w32(44100 * 4);
+        w16(4);
+        w16(16);
+        out.write("data", 4);
+        w32(data_size);
+        out.write(reinterpret_cast<const char*>(pcm.data()), static_cast<std::streamsize>(pcm.size()));
+    };
+
+    const auto pcm1 = make_pcm(4);
+    const auto pcm2 = make_pcm(6);
+    write_wav(album_dir / "01 First Track.wav", pcm1);
+    write_wav(album_dir / "02 Second Track.wav", pcm2);
+    // Add a valid cover image inside the directory (no .cue file present!).
+#ifdef MYCDS_HAVE_GDK_PIXBUF
+    const std::vector<std::byte> cover_bytes = make_png(16, 16, 0x0000FFFFU);
+    write_bytes(album_dir / "cover.png", cover_bytes);
+#endif
+
+    // 1. Direct playback via open_image_source(directory) reconstructs virtual CUE.
+    auto direct_src = mycds::open_image_source(album_dir.string());
+    EXPECT_EQ(direct_src->getTracks().size(), 2U);
+    EXPECT_EQ(direct_src->getDiscMetadata().title, "My Audio Album");
+    EXPECT_EQ(direct_src->readAudioSectors(0, 4), pcm1);
+    EXPECT_EQ(direct_src->readAudioSectors(4, 6), pcm2);
+
+    // 2. Importing the directory generates disc.cue + track01.wav + track02.wav + cover.
+    auto lib = LocalLibrary::create(lib_dir, "Dir Lib");
+    DiscImporter importer;
+    const ImportResult res = importer.importImage(*lib, ImportOptions{
+        .descriptorPath = album_dir,
+        .enrich = false,
+        .enrichmentCacheRoot = tmp.path() / "enrich_cache",
+    });
+
+    const DiscRecord rec = lib->readDiscMeta(res.discUid);
+    ASSERT_EQ(rec.formats.size(), 1U);
+    EXPECT_EQ(rec.formats[0].descriptorFilename, "disc.cue");
+    ASSERT_EQ(rec.formats[0].dataFiles.size(), 2U);
+    EXPECT_EQ(rec.formats[0].dataFiles[0], "track01.wav");
+    EXPECT_EQ(rec.formats[0].dataFiles[1], "track02.wav");
+    EXPECT_EQ(rec.formats[0].encoding, AudioEncoding::Wav);
+#ifdef MYCDS_HAVE_GDK_PIXBUF
+    EXPECT_EQ(res.artworkCount, 1U);
+#endif
+
+    auto lib_src = lib->openDiscSource(res.discUid);
+    EXPECT_EQ(lib_src->readAudioSectors(0, 4), pcm1);
+    EXPECT_EQ(lib_src->readAudioSectors(4, 6), pcm2);
+}
+
 } // namespace
 } // namespace mycds::library

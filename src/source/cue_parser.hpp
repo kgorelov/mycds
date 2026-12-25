@@ -63,4 +63,14 @@ ParsedCueSheet parse_cue_from_stream_opener(
     std::string_view cue_logical_name,
     const LibraryStreamOpener& stream_opener);
 
+/// Returns sorted supported audio files (recognized by is_sndfile_extension())
+/// directly inside `dir` (non-recursive).
+[[nodiscard]] std::vector<std::filesystem::path> list_directory_audio_files(
+    const std::filesystem::path& dir);
+
+/// Reconstructs an in-memory multi-file CUE sheet string from audio files in `dir`,
+/// reading embedded tags via libsndfile when available.
+/// Throws std::runtime_error if `dir` does not exist or contains no supported audio files.
+[[nodiscard]] std::string build_cue_text_from_directory(const std::filesystem::path& dir);
+
 } // namespace mycds

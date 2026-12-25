@@ -42,16 +42,9 @@ std::string to_upper_ascii(std::string_view sv) {
     return out;
 }
 
-std::vector<std::string> extract_quoted_filenames_from_descriptor(
-    const fs::path& descriptor_path,
+std::vector<std::string> extract_quoted_filenames_from_stream(
+    std::istream& in,
     DescriptorFormat format) {
-    std::ifstream in(descriptor_path, std::ios::binary);
-    if (!in.is_open()) {
-        throw LibraryError(
-            LibraryErrorKind::NotFound,
-            "Failed to open descriptor file: '" + descriptor_path.string() + "'");
-    }
-
     std::vector<std::string> names;
     std::set<std::string> seen;
     std::string line;
@@ -96,6 +89,18 @@ std::vector<std::string> extract_quoted_filenames_from_descriptor(
         }
     }
     return names;
+}
+
+std::vector<std::string> extract_quoted_filenames_from_descriptor(
+    const fs::path& descriptor_path,
+    DescriptorFormat format) {
+    std::ifstream in(descriptor_path, std::ios::binary);
+    if (!in.is_open()) {
+        throw LibraryError(
+            LibraryErrorKind::NotFound,
+            "Failed to open descriptor file: '" + descriptor_path.string() + "'");
+    }
+    return extract_quoted_filenames_from_stream(in, format);
 }
 
 fs::path resolve_companion_file(const fs::path& base_dir, const std::string& raw_name) {
@@ -218,19 +223,11 @@ private:
 /// in `.toc`) to normalized library filenames (`disc.<ext>` or `track01.<ext>`, ...) and,
 /// for big-endian raw PCM files referenced via `.cue`, rewrites `BINARY` -> `MOTOROLA` so
 /// the imported descriptor is completely self-describing without a sibling `.toc`.
-std::pair<bool, std::string> rewrite_descriptor_references(
-    const fs::path& desc_path,
+std::pair<bool, std::string> rewrite_descriptor_text_references(
+    const std::string& content,
     DescriptorFormat format,
     const std::map<std::string, std::string>& rename_map,
     const std::set<std::string>& big_endian_basenames) {
-    std::ifstream in(desc_path, std::ios::binary);
-    if (!in) {
-        return {false, {}};
-    }
-    std::ostringstream raw;
-    raw << in.rdbuf();
-    const std::string content = raw.str();
-
     std::string out;
     out.reserve(content.size() + 64U);
     bool modified = false;
@@ -335,6 +332,20 @@ std::pair<bool, std::string> rewrite_descriptor_references(
     return {modified, std::move(out)};
 }
 
+std::pair<bool, std::string> rewrite_descriptor_references(
+    const fs::path& desc_path,
+    DescriptorFormat format,
+    const std::map<std::string, std::string>& rename_map,
+    const std::set<std::string>& big_endian_basenames) {
+    std::ifstream in(desc_path, std::ios::binary);
+    if (!in) {
+        return {false, {}};
+    }
+    std::ostringstream raw;
+    raw << in.rdbuf();
+    return rewrite_descriptor_text_references(raw.str(), format, rename_map, big_endian_basenames);
+}
+
 } // namespace
 
 DiscImporter::DiscImporter(std::shared_ptr<DiscEnrichmentPipeline> enrichment_pipeline)
@@ -353,22 +364,34 @@ ImportResult DiscImporter::importImage(
 
     const fs::path& desc_path = options.descriptorPath;
     std::error_code ec;
-    if (desc_path.empty() || !fs::exists(desc_path, ec) || !fs::is_regular_file(desc_path, ec)) {
+    const bool is_audio_dir =
+        !desc_path.empty() && fs::exists(desc_path, ec) && fs::is_directory(desc_path, ec);
+    if (desc_path.empty() || !fs::exists(desc_path, ec) ||
+        (!is_audio_dir && !fs::is_regular_file(desc_path, ec))) {
         throw LibraryError(
             LibraryErrorKind::NotFound,
-            "Descriptor file not found: '" + desc_path.string() + "'");
+            "Descriptor file or audio directory not found: '" + desc_path.string() + "'");
     }
 
-    const std::string ext = to_lower_ascii(desc_path.extension().string());
+    const std::string ext = is_audio_dir ? std::string(".cue") : to_lower_ascii(desc_path.extension().string());
     DescriptorFormat desc_fmt = DescriptorFormat::Cue;
-    if (ext == ".cue") {
+    if (is_audio_dir || ext == ".cue") {
         desc_fmt = DescriptorFormat::Cue;
     } else if (ext == ".toc") {
         desc_fmt = DescriptorFormat::Toc;
     } else {
         throw LibraryError(
             LibraryErrorKind::InvalidArgument,
-            "Unsupported disc descriptor format '" + ext + "' (expected .cue or .toc)");
+            "Unsupported disc descriptor format '" + ext + "' (expected .cue, .toc, or audio directory)");
+    }
+
+    std::string synthetic_cue_text;
+    if (is_audio_dir) {
+        try {
+            synthetic_cue_text = mycds::build_cue_text_from_directory(desc_path);
+        } catch (const std::exception& ex) {
+            throw LibraryError(LibraryErrorKind::CorruptData, ex.what());
+        }
     }
 
     auto check_cancelled = [&]() {
@@ -498,21 +521,27 @@ ImportResult DiscImporter::importImage(
     }
 
     // 4. Resolve companion data files on disk (and detect big-endian raw PCM for .cue).
-    const fs::path base_dir = desc_path.has_parent_path() ? desc_path.parent_path() : fs::current_path();
+    const fs::path base_dir = is_audio_dir
+        ? desc_path
+        : (desc_path.has_parent_path() ? desc_path.parent_path() : fs::current_path());
     std::set<std::string> big_endian_basenames;
-    if (desc_fmt == DescriptorFormat::Cue) {
-        const mycds::ParsedCueSheet parsed_cue = mycds::parse_cue_file(desc_path);
-        for (const auto& storage : parsed_cue.trackStorages) {
-            if (!storage.swapAudioBytes) continue;
-            const std::string f_ext = to_lower_ascii(storage.filePath.extension().string());
-            if (f_ext == ".flac" || f_ext == ".wav" || f_ext == ".wave") continue;
-            big_endian_basenames.insert(to_lower_ascii(storage.filePath.filename().string()));
+    std::vector<std::string> raw_data_names;
+    if (is_audio_dir) {
+        std::istringstream iss(synthetic_cue_text);
+        raw_data_names = extract_quoted_filenames_from_stream(iss, DescriptorFormat::Cue);
+    } else {
+        if (desc_fmt == DescriptorFormat::Cue) {
+            const mycds::ParsedCueSheet parsed_cue = mycds::parse_cue_file(desc_path);
+            for (const auto& storage : parsed_cue.trackStorages) {
+                if (!storage.swapAudioBytes) continue;
+                const std::string f_ext = to_lower_ascii(storage.filePath.extension().string());
+                if (f_ext == ".flac" || f_ext == ".wav" || f_ext == ".wave") continue;
+                big_endian_basenames.insert(to_lower_ascii(storage.filePath.filename().string()));
+            }
         }
+        raw_data_names = extract_quoted_filenames_from_descriptor(desc_path, desc_fmt);
     }
     const bool has_big_endian_pcm = !big_endian_basenames.empty();
-
-    const std::vector<std::string> raw_data_names =
-        extract_quoted_filenames_from_descriptor(desc_path, desc_fmt);
     if (raw_data_names.empty()) {
         throw LibraryError(
             LibraryErrorKind::CorruptData,
@@ -576,8 +605,11 @@ ImportResult DiscImporter::importImage(
 
     const std::string desc_logical_name =
         (desc_fmt == DescriptorFormat::Cue) ? "disc.cue" : "disc.toc";
-    const auto [desc_rewritten, rewritten_desc_bytes] =
-        rewrite_descriptor_references(desc_path, desc_fmt, rename_map, big_endian_basenames);
+    const auto [desc_rewritten_flag, rewritten_desc_bytes] = is_audio_dir
+        ? std::pair<bool, std::string>{true,
+              rewrite_descriptor_text_references(synthetic_cue_text, desc_fmt, rename_map, big_endian_basenames).second}
+        : rewrite_descriptor_references(desc_path, desc_fmt, rename_map, big_endian_basenames);
+    const bool desc_rewritten = is_audio_dir || desc_rewritten_flag;
 
     // 5. Execute transactional staging & atomic commit.
     check_cancelled();

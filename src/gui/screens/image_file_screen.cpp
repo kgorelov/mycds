@@ -9,6 +9,7 @@
 #include "gui/artwork_draw.h"
 #include "gui/cd_ui_style.h"
 #include "gui/screens/eject_menu_common.h"
+#include "source/cue_parser.hpp"
 
 namespace mycds::gui {
 
@@ -33,6 +34,7 @@ void RenderImageFileScreen(GuiSessionState& session, bool just_entered, const Ui
     if (state.synced_dir != browser.current_dir()) {
         const bool user_navigated = !state.synced_dir.empty();
         state.synced_dir = browser.current_dir();
+        state.current_dir_audio_count = mycds::list_directory_audio_files(state.synced_dir).size();
         std::snprintf(state.path_buf, sizeof(state.path_buf), "%s", state.synced_dir.string().c_str());
         state.parent_selected = false;
         if (user_navigated) {
@@ -59,7 +61,12 @@ void RenderImageFileScreen(GuiSessionState& session, bool just_entered, const Ui
     // Navigation bar: Load Image, Home, Root, Up, Refresh, View Toggle, Show all files
     const float avail_w = ImGui::GetContentRegionAvail().x;
     const ImVec2 nav_pos = ImGui::GetCursorScreenPos();
-    const bool can_load = !browser.selected_file().empty();
+    const bool has_selected_file = !browser.selected_file().empty();
+    const bool using_folder_target = !has_selected_file && (state.current_dir_audio_count > 0U);
+    const std::filesystem::path action_target = has_selected_file
+        ? browser.selected_file()
+        : (using_folder_target ? browser.current_dir() : std::filesystem::path{});
+    const bool can_load = !action_target.empty();
     constexpr float kLoadBtnW = 142.0f;
     constexpr float kImportBtnW = 152.0f;
     constexpr float kIconBtnW = 36.0f;
@@ -67,10 +74,15 @@ void RenderImageFileScreen(GuiSessionState& session, bool just_entered, const Ui
     constexpr float kIconGap = 6.0f;
 
     float cur_x = nav_pos.x;
-    if (RenderHardwareTextButton("##BtnLoadImage", "Load Image",
+    const char* load_label = using_folder_target ? "Load Folder" : "Load Image";
+    if (RenderHardwareTextButton("##BtnLoadImage", load_label,
                                  ImVec2(cur_x, nav_pos.y), ImVec2(kLoadBtnW, kIconBtnH),
                                  theme, false, can_load)) {
-        try_load_selected(browser.selected_file());
+        try_load_selected(action_target);
+    }
+    if (using_folder_target && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Load %zu audio tracks from this folder as an album",
+                          state.current_dir_audio_count);
     }
     cur_x += kLoadBtnW + 8.0f;
 
@@ -80,7 +92,7 @@ void RenderImageFileScreen(GuiSessionState& session, bool just_entered, const Ui
     if (RenderHardwareTextButton("##BtnImportImage", "Import",
                                  ImVec2(cur_x, nav_pos.y), ImVec2(kImportBtnW, kIconBtnH),
                                  theme, false, can_import)) {
-        (void)session.start_record_import(browser.selected_file(), true);
+        (void)session.start_record_import(action_target, true);
     }
     if (can_load && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         if (session.is_record_import_active()) {
@@ -121,6 +133,7 @@ void RenderImageFileScreen(GuiSessionState& session, bool just_entered, const Ui
     if (RenderHardwareIconButton("##ImgRefresh", ImVec2(cur_x, nav_pos.y),
                                  ImVec2(kIconBtnW, kIconBtnH), NavButtonIcon::Refresh, "Refresh", theme)) {
         browser.refresh();
+        state.current_dir_audio_count = mycds::list_directory_audio_files(browser.current_dir()).size();
         state.parent_selected = false;
         ImGui::SetWindowFocus("##ImageBrowserList");
     }

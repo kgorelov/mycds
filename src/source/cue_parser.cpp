@@ -1030,4 +1030,120 @@ ParsedCueSheet parse_cue_file(const std::filesystem::path& cue_path) {
     return parse_cue_stream(in, base_dir, cue_path.string());
 }
 
+std::vector<std::filesystem::path> list_directory_audio_files(
+    const std::filesystem::path& dir) {
+    std::vector<std::filesystem::path> files;
+    std::error_code ec;
+    if (dir.empty() || !std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
+        return files;
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(
+             dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+        if (!entry.is_regular_file(ec)) {
+            continue;
+        }
+        if (is_sndfile_extension(entry.path().filename().string())) {
+            files.push_back(entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end(), [](const std::filesystem::path& a, const std::filesystem::path& b) {
+        return to_upper_ascii(a.filename().string()) < to_upper_ascii(b.filename().string());
+    });
+    return files;
+}
+
+std::string build_cue_text_from_directory(const std::filesystem::path& dir) {
+    std::error_code ec;
+    if (dir.empty() || !std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
+        throw std::runtime_error("Audio directory not found: '" + dir.string() + "'");
+    }
+
+    auto files = list_directory_audio_files(dir);
+    if (files.empty()) {
+        throw std::runtime_error("No supported audio files found in directory: '" + dir.string() + "'");
+    }
+    if (files.size() > 99U) {
+        files.resize(99U);
+    }
+
+    auto sanitize_cue_tag = [](std::string val) {
+        std::replace(val.begin(), val.end(), '"', '\'');
+        val.erase(std::remove(val.begin(), val.end(), '\r'), val.end());
+        val.erase(std::remove(val.begin(), val.end(), '\n'), val.end());
+        return trim_whitespace(val);
+    };
+
+    struct TrackEntry {
+        std::filesystem::path path{};
+        std::string filename_upper{};
+        SndfileTags tags{};
+    };
+    std::vector<TrackEntry> entries;
+    entries.reserve(files.size());
+    for (const auto& f : files) {
+        entries.push_back(TrackEntry{
+            .path = f,
+            .filename_upper = to_upper_ascii(f.filename().string()),
+            .tags = read_sndfile_tags(f),
+        });
+    }
+
+    std::sort(entries.begin(), entries.end(), [](const TrackEntry& a, const TrackEntry& b) {
+        const bool a_has = a.tags.trackNumber.has_value();
+        const bool b_has = b.tags.trackNumber.has_value();
+        if (a_has && b_has && *a.tags.trackNumber != *b.tags.trackNumber) {
+            return *a.tags.trackNumber < *b.tags.trackNumber;
+        }
+        return a.filename_upper < b.filename_upper;
+    });
+
+    std::string album_artist;
+    std::string album_title;
+    std::string album_date;
+    std::string album_genre;
+    for (const auto& e : entries) {
+        if (album_artist.empty() && !e.tags.artist.empty()) album_artist = sanitize_cue_tag(e.tags.artist);
+        if (album_title.empty() && !e.tags.album.empty()) album_title = sanitize_cue_tag(e.tags.album);
+        if (album_date.empty() && !e.tags.date.empty()) album_date = sanitize_cue_tag(e.tags.date);
+        if (album_genre.empty() && !e.tags.genre.empty()) album_genre = sanitize_cue_tag(e.tags.genre);
+    }
+    if (album_title.empty()) {
+        album_title = sanitize_cue_tag(dir.filename().string());
+    }
+
+    std::ostringstream oss;
+    if (!album_genre.empty()) {
+        oss << "REM GENRE " << album_genre << "\n";
+    }
+    if (!album_date.empty()) {
+        oss << "REM DATE " << album_date << "\n";
+    }
+    if (!album_artist.empty()) {
+        oss << "PERFORMER \"" << album_artist << "\"\n";
+    }
+    if (!album_title.empty()) {
+        oss << "TITLE \"" << album_title << "\"\n";
+    }
+
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const auto& e = entries[i];
+        const std::string trk_num = (i + 1U < 10U ? "0" : "") + std::to_string(i + 1U);
+        const std::string title = e.tags.title.empty()
+            ? sanitize_cue_tag(e.path.stem().string())
+            : sanitize_cue_tag(e.tags.title);
+        const std::string artist = sanitize_cue_tag(e.tags.artist);
+
+        oss << "FILE \"" << e.path.filename().string() << "\" WAVE\n";
+        oss << "  TRACK " << trk_num << " AUDIO\n";
+        if (!title.empty()) {
+            oss << "    TITLE \"" << title << "\"\n";
+        }
+        if (!artist.empty()) {
+            oss << "    PERFORMER \"" << artist << "\"\n";
+        }
+        oss << "    INDEX 01 00:00:00\n";
+    }
+    return oss.str();
+}
+
 } // namespace mycds

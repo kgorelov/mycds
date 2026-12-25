@@ -240,6 +240,48 @@ bool is_sndfile_extension(std::string_view logical_filename) noexcept {
            ext == ".aif" || ext == ".aiff" || ext == ".ogg" || ext == ".wv";
 }
 
+SndfileTags read_sndfile_tags(const std::filesystem::path& audio_path) {
+    SndfileTags tags{};
+#ifdef MYCDS_HAVE_SNDFILE
+    SF_INFO info{};
+    SNDFILE* sf = sf_open(audio_path.c_str(), SFM_READ, &info);
+    if (!sf) {
+        return tags;
+    }
+    auto get_str = [&](int id) -> std::string {
+        const char* s = sf_get_string(sf, id);
+        return (s != nullptr) ? std::string(s) : std::string{};
+    };
+    tags.title = get_str(SF_STR_TITLE);
+    tags.artist = get_str(SF_STR_ARTIST);
+    tags.album = get_str(SF_STR_ALBUM);
+    tags.date = get_str(SF_STR_DATE);
+    tags.genre = get_str(SF_STR_GENRE);
+
+    const std::string trk_str = get_str(SF_STR_TRACKNUMBER);
+    if (!trk_str.empty()) {
+        int val = 0;
+        bool has_digit = false;
+        for (const unsigned char c : trk_str) {
+            if (std::isdigit(c)) {
+                has_digit = true;
+                val = val * 10 + static_cast<int>(c - '0');
+                if (val > 999) break;
+            } else if (has_digit) {
+                break;
+            }
+        }
+        if (has_digit && val > 0 && val <= 99) {
+            tags.trackNumber = val;
+        }
+    }
+    sf_close(sf);
+#else
+    (void)audio_path;
+#endif
+    return tags;
+}
+
 std::shared_ptr<library::ILibraryRandomAccessStream> open_sndfile_pcm_stream(
     std::shared_ptr<library::ILibraryRandomAccessStream> encoded_stream) {
     if (!encoded_stream) {

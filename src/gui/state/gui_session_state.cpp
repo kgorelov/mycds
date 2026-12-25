@@ -152,8 +152,9 @@ bool GuiSessionState::can_record_current_disc(std::string* out_reason) const {
 
     record_check_key_ = cache_key;
     std::error_code ec;
-    if (src_path.empty() || !std::filesystem::exists(src_path, ec) ||
-        !std::filesystem::is_regular_file(src_path, ec)) {
+    const bool valid_src = !src_path.empty() && std::filesystem::exists(src_path, ec) &&
+        (std::filesystem::is_regular_file(src_path, ec) || std::filesystem::is_directory(src_path, ec));
+    if (!valid_src) {
         record_check_cached_result_ = false;
         record_check_cached_reason_ = "Already in library";
         set_reason(record_check_cached_reason_);
@@ -196,9 +197,11 @@ bool GuiSessionState::start_record_import(
     }
 
     std::error_code ec;
-    if (descriptor_path.empty() || !std::filesystem::exists(descriptor_path, ec) ||
-        !std::filesystem::is_regular_file(descriptor_path, ec)) {
-        image_screen.import_status = "Import failed: file not found.";
+    const bool valid_target = !descriptor_path.empty() && std::filesystem::exists(descriptor_path, ec) &&
+        (std::filesystem::is_regular_file(descriptor_path, ec) ||
+         std::filesystem::is_directory(descriptor_path, ec));
+    if (!valid_target) {
+        image_screen.import_status = "Import failed: file or audio directory not found.";
         image_screen.import_status_is_error = true;
         return false;
     }

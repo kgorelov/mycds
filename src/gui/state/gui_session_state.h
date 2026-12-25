@@ -61,6 +61,7 @@ struct ImageBrowserViewState {
     FileBrowserState browser{};
     char path_buf[512]{};
     std::filesystem::path synced_dir{};
+    std::size_t current_dir_audio_count{0};
     bool parent_selected{false};
     std::string import_status{};
     bool import_status_is_error{false};
