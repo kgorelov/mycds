@@ -81,6 +81,7 @@ struct LibraryScreenViewState {
 struct DiskInfoViewState {
     DiskInfoState info{};
     int narrow_tab{0}; // 0 = Cover, 1 = Album Info, 2 = Tracks Info
+    std::size_t enriched_inlay_index{0};
 };
 
 struct LibraryDialogState {

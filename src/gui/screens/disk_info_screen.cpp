@@ -8,6 +8,7 @@
 #include "gui/artwork_draw.h"
 #include "gui/cd_ui_style.h"
 #include "gui/screens/eject_menu_common.h"
+#include "library/disc_enrichment.hpp"
 
 namespace mycds::gui {
 
@@ -38,9 +39,16 @@ void RenderDiskInfoScreen(GuiSessionState& session, const UiTheme& theme) {
     constexpr float kMinSplitWidth = 720.0f;
     const bool use_vertical_tabs = (avail_w < kMinSplitWidth);
 
+    const bool use_enrichment = (matched_entry == nullptr && session.cached_enrichment_ &&
+                                 !session.cached_enrichment_toc_sig_.empty());
+
     auto render_album_header = [&]() {
         ImGui::TextColored(theme.content.text_accent, "%s", model.album_title().c_str());
-        const auto release_year = info_state.release_year_for_album(model.artist_name(), model.album_title());
+        std::optional<int> release_year =
+            info_state.release_year_for_album(model.artist_name(), model.album_title());
+        if (!release_year.has_value() && use_enrichment) {
+            release_year = session.cached_enrichment_->discMetadata.releaseYear;
+        }
         if (release_year.has_value()) {
             ImGui::Text("Artist: %s  |  Released: %d", model.artist_name().c_str(), *release_year);
         } else {
@@ -50,8 +58,22 @@ void RenderDiskInfoScreen(GuiSessionState& session, const UiTheme& theme) {
     };
 
     auto render_cover_viewer = [&](float region_w, float region_h) {
-        const auto& slots = info_state.inlay_slots();
-        const std::size_t inlay_idx = info_state.active_inlay_index();
+        std::vector<InlayImageSlot> enriched_slots;
+        if (use_enrichment && !session.cached_enrichment_->artworks.empty()) {
+            enriched_slots.reserve(session.cached_enrichment_->artworks.size());
+            for (const auto& art : session.cached_enrichment_->artworks) {
+                enriched_slots.push_back(InlayImageSlot{
+                    .label = art.label.empty() ? "Artwork" : art.label,
+                    .subtitle = art.subtitle,
+                    .role = art.role,
+                    .index = art.index,
+                });
+            }
+        }
+        const auto& slots = !enriched_slots.empty() ? enriched_slots : info_state.inlay_slots();
+        const std::size_t inlay_idx = !enriched_slots.empty()
+            ? (state.enriched_inlay_index % enriched_slots.size())
+            : info_state.active_inlay_index();
         const InlayImageSlot& active_slot = slots[inlay_idx];
 
         constexpr float kBtnW = 42.0f;
@@ -73,7 +95,16 @@ void RenderDiskInfoScreen(GuiSessionState& session, const UiTheme& theme) {
         draw_list->AddRectFilled(art_min, art_max, content.cover_bg, 4.0f);
 
         CachedTextureInfo art_tex{};
-        if (matched_entry != nullptr && session.library_screen.active_library) {
+        if (use_enrichment && !enriched_slots.empty()) {
+            const auto& art = session.cached_enrichment_->artworks[inlay_idx];
+            if (!art.data.empty()) {
+                const std::string key =
+                    "enrich:" + session.cached_enrichment_toc_sig_ + ":" +
+                    std::to_string(static_cast<int>(art.role)) + ":" +
+                    std::to_string(art.index);
+                art_tex = session.library_screen.artwork_textures.get_or_load_bytes(key, art.data);
+            }
+        } else if (matched_entry != nullptr && session.library_screen.active_library) {
             art_tex = session.library_screen.artwork_textures.get_or_load(
                 session.library_screen.active_library.get(),
                 session.library_screen.active_cache.get(),
@@ -108,19 +139,39 @@ void RenderDiskInfoScreen(GuiSessionState& session, const UiTheme& theme) {
         const float nav_start_x = cursor_start.x + (region_w - total_nav_w) * 0.5f;
         if (RenderHardwareIconButton("##InlayPrev", ImVec2(nav_start_x, nav_row_pos.y),
                                      ImVec2(kBtnW, kBtnH), NavButtonIcon::Prev, "Previous inlay", theme)) {
-            info_state.prev_inlay();
+            if (!enriched_slots.empty()) {
+                state.enriched_inlay_index =
+                    (state.enriched_inlay_index + enriched_slots.size() - 1U) % enriched_slots.size();
+            } else {
+                info_state.prev_inlay();
+            }
         }
         if (RenderHardwareIconButton("##InlayNext", ImVec2(nav_start_x + kBtnW + kBtnGap, nav_row_pos.y),
                                      ImVec2(kBtnW, kBtnH), NavButtonIcon::Next, "Next inlay", theme)) {
-            info_state.next_inlay();
+            if (!enriched_slots.empty()) {
+                state.enriched_inlay_index = (state.enriched_inlay_index + 1U) % enriched_slots.size();
+            } else {
+                info_state.next_inlay();
+            }
         }
         ImGui::SetCursorScreenPos(ImVec2(cursor_start.x, nav_row_pos.y + kBtnH + 4.0f));
         ImGui::Dummy(ImVec2(1.0f, 1.0f));
     };
 
     auto render_album_info = [&]() {
-        const auto sources = info_state.editorial_sources_for_album(
-            model.artist_name(), model.album_title());
+        std::vector<EditorialSource> sources;
+        if (use_enrichment && !session.cached_enrichment_->editorialArticles.empty()) {
+            sources.reserve(session.cached_enrichment_->editorialArticles.size());
+            for (const auto& ed : session.cached_enrichment_->editorialArticles) {
+                sources.push_back(EditorialSource{
+                    .sourceName = ed.sourceName,
+                    .text = ed.text,
+                });
+            }
+        } else {
+            sources = info_state.editorial_sources_for_album(
+                model.artist_name(), model.album_title());
+        }
         for (std::size_t i = 0; i < sources.size(); ++i) {
             if (i > 0) {
                 ImGui::Spacing();

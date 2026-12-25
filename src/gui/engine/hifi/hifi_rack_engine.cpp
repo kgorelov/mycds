@@ -146,9 +146,12 @@ void HiFiRackEngine::render(GuiSessionState& state, const UiFrameContext& frame)
             if (state.cached_enrichment_ && !state.cached_enrichment_toc_sig_.empty()) {
                 for (const auto& art : state.cached_enrichment_->artworks) {
                     if (art.role == mycds::library::ArtworkRole::FrontCover && !art.data.empty()) {
+                        const std::string key =
+                            "enrich:" + state.cached_enrichment_toc_sig_ + ":" +
+                            std::to_string(static_cast<int>(art.role)) + ":" +
+                            std::to_string(art.index);
                         cover_tex = state.library_screen.artwork_textures.get_or_load_bytes(
-                            "enrich:" + state.cached_enrichment_toc_sig_,
-                            art.data);
+                            key, art.data);
                         break;
                     }
                 }
