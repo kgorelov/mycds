@@ -220,6 +220,7 @@ TEST(DiscImporterTest, ImportsWithLocalAssetsAndOnlineEnrichmentAndSkipsDuplicat
     const ImportResult res = importer.importImage(*lib, ImportOptions{
         .descriptorPath = cue_path,
         .enrich = true,
+        .enrichmentCacheRoot = tmp.path() / "enrich_cache",
     });
 
     EXPECT_EQ(res.title, "Enriched Album");
@@ -245,7 +246,11 @@ TEST(DiscImporterTest, ImportsWithLocalAssetsAndOnlineEnrichmentAndSkipsDuplicat
     // Re-import must fail with AlreadyExists BEFORE issuing any HTTP request!
     http->requestedUrls.clear();
     try {
-        (void)importer.importImage(*lib, ImportOptions{.descriptorPath = cue_path, .enrich = true});
+        (void)importer.importImage(*lib, ImportOptions{
+            .descriptorPath = cue_path,
+            .enrich = true,
+            .enrichmentCacheRoot = tmp.path() / "enrich_cache",
+        });
         FAIL() << "Expected AlreadyExists on duplicate import";
     } catch (const LibraryError& err) {
         EXPECT_EQ(err.kind(), LibraryErrorKind::AlreadyExists);
@@ -253,16 +258,30 @@ TEST(DiscImporterTest, ImportsWithLocalAssetsAndOnlineEnrichmentAndSkipsDuplicat
     }
     EXPECT_TRUE(http->requestedUrls.empty());
 
-    // Offline enrichment failure produces warnings without blocking multi-edition import.
+    // Offline enrichment failure with an empty cache produces warnings without blocking import.
     http->failAll = true;
     const ImportResult jp_res = importer.importImage(*lib, ImportOptions{
         .descriptorPath = cue_path,
         .edition = "Japan Edition",
         .allowDuplicateToc = true,
         .enrich = true,
+        .enrichmentCacheRoot = tmp.path() / "empty_enrich_cache",
     });
     EXPECT_NE(jp_res.discUid, res.discUid);
     EXPECT_FALSE(jp_res.warnings.empty());
+
+    // Whereas an import reusing the populated cache succeeds with zero HTTP requests.
+    http->requestedUrls.clear();
+    const ImportResult uk_res = importer.importImage(*lib, ImportOptions{
+        .descriptorPath = cue_path,
+        .edition = "UK Edition",
+        .allowDuplicateToc = true,
+        .enrich = true,
+        .enrichmentCacheRoot = tmp.path() / "enrich_cache",
+    });
+    EXPECT_NE(uk_res.discUid, res.discUid);
+    EXPECT_TRUE(http->requestedUrls.empty());
+    EXPECT_TRUE(uk_res.warnings.empty());
 }
 
 TEST(DiscImporterTest, CliLibrarySubcommandsWorkEndToEnd) {
@@ -442,6 +461,59 @@ TEST(DiscImporterTest, CanonicalizesRawImageExtensionToBin) {
 
     auto src = lib->openDiscSource(res.discUid);
     EXPECT_EQ(src->readAudioSectors(0, 4), pcm);
+}
+
+TEST(DiscEnrichmentTest, EnrichmentCacheRoundTripsAndSkipsTransientFailures) {
+    ScopedTempDir tmp("enrich_cache");
+    const fs::path cache_root = tmp.path() / "cache";
+    const std::string toc_sig = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    // Miss before anything is saved.
+    EXPECT_FALSE(load_enrichment_cache(toc_sig, cache_root).has_value());
+
+    // Transient failure must NOT poison the cache.
+    EnrichmentResult failed{};
+    failed.warnings.push_back("MusicBrainz lookup skipped: HTTP 503");
+    save_enrichment_cache(toc_sig, failed, cache_root);
+    EXPECT_FALSE(load_enrichment_cache(toc_sig, cache_root).has_value());
+
+    // Complete enrichment round-trips cleanly including artwork bytes.
+    EnrichmentResult full{};
+    full.musicBrainzReleaseId = "mbid-1234";
+    full.wikipediaPageUrl = "https://en.wikipedia.org/wiki/Test";
+    full.discMetadata.performer = "Cache Band";
+    full.discMetadata.title = "Cache Album";
+    full.discMetadata.releaseYear = 1999;
+    full.trackMetadata.push_back({.trackNumber = 1, .title = "Cached Track"});
+    full.editorialArticles.push_back({
+        .sourceName = "Wikipedia",
+        .sourceUrl = "https://en.wikipedia.org/wiki/Test",
+        .language = "en",
+        .text = "Cached summary.",
+    });
+    full.artworks.push_back({
+        .role = ArtworkRole::FrontCover,
+        .index = 0,
+        .label = "Front Cover",
+        .subtitle = "Cover Art Archive",
+        .mimeType = "image/jpeg",
+        .data = {std::byte{0xFF}, std::byte{0xD8}, std::byte{0xFF}, std::byte{0xE0}},
+    });
+
+    save_enrichment_cache(toc_sig, full, cache_root);
+    const auto loaded = load_enrichment_cache(toc_sig, cache_root);
+    ASSERT_TRUE(loaded.has_value());
+    EXPECT_EQ(loaded->musicBrainzReleaseId, "mbid-1234");
+    EXPECT_EQ(loaded->discMetadata.performer, "Cache Band");
+    EXPECT_EQ(loaded->discMetadata.title, "Cache Album");
+    EXPECT_EQ(loaded->discMetadata.releaseYear, 1999);
+    ASSERT_EQ(loaded->trackMetadata.size(), 1U);
+    EXPECT_EQ(loaded->trackMetadata[0].title, "Cached Track");
+    ASSERT_EQ(loaded->editorialArticles.size(), 1U);
+    EXPECT_EQ(loaded->editorialArticles[0].text, "Cached summary.");
+    ASSERT_EQ(loaded->artworks.size(), 1U);
+    EXPECT_EQ(loaded->artworks[0].role, ArtworkRole::FrontCover);
+    EXPECT_EQ(loaded->artworks[0].data, full.artworks[0].data);
 }
 
 } // namespace

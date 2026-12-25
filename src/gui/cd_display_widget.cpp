@@ -576,9 +576,6 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
     const float ind_tile_h = 34.0f;
     const float ind_tile_w = (glass_w - 50.0f) / 4.0f;
 
-    const bool cloud_active = model.is_cloud_active();
-    const bool is_connected = (model.connectivity_status() == ConnectivityStatus::Connected);
-
     // Indicator 1: REPEAT (track / disk)
     {
         const ImVec2 tile_pos(glass_min.x + 10.0f + 0 * (ind_tile_w + 10.0f), indicator_y);
@@ -654,27 +651,44 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
     // Indicator 3: CLOUD
     {
         const ImVec2 tile_pos(glass_min.x + 10.0f + 2 * (ind_tile_w + 10.0f), indicator_y);
+        const CloudStatus cloud_status = model.cloud_status();
         ImU32 col_core = disp.status_ok.unlit;
         ImU32 col_glow = 0;
+        ImU32 border_col = disp.tile_border_unlit;
         bool is_lit = false;
         const float text_y = tile_pos.y + (ind_tile_h - ImGui::GetTextLineHeight()) * 0.5f;
 
-        if (cloud_active) {
-            is_lit = true;
-            if (is_connected) {
+        switch (cloud_status) {
+            case CloudStatus::Inactive:
+                break;
+            case CloudStatus::Fetching: {
+                const bool blink_on = (std::fmod(model.uptime_seconds(), 0.25) < 0.125);
+                if (blink_on) {
+                    is_lit = true;
+                    col_core = disp.status_ok.lit_core;
+                    col_glow = disp.status_ok.lit_glow;
+                    border_col = disp.tile_border_ok;
+                }
+                break;
+            }
+            case CloudStatus::Succeeded:
+                is_lit = true;
                 col_core = disp.status_ok.lit_core;
                 col_glow = disp.status_ok.lit_glow;
-            } else {
+                border_col = disp.tile_border_ok;
+                break;
+            case CloudStatus::Failed:
+                is_lit = true;
                 col_core = disp.status_error.lit_core;
                 col_glow = disp.status_error.lit_glow;
-            }
+                border_col = disp.tile_border_error;
+                break;
         }
 
         draw_list->AddRectFilled(tile_pos, ImVec2(tile_pos.x + ind_tile_w, tile_pos.y + ind_tile_h),
                                  disp.tile_bg, 4.0f);
         draw_list->AddRect(tile_pos, ImVec2(tile_pos.x + ind_tile_w, tile_pos.y + ind_tile_h),
-                           is_lit ? (is_connected ? disp.tile_border_ok : disp.tile_border_error)
-                                  : disp.tile_border_unlit, 4.0f);
+                           border_col, 4.0f);
 
         DrawCloudGraphic(draw_list, ImVec2(tile_pos.x + 22.0f, tile_pos.y + ind_tile_h * 0.5f),
                          20.0f, col_core, col_glow, is_lit);
@@ -687,7 +701,15 @@ void RenderCdDisplay(CdDisplayModel& model, const ImVec2& user_size) {
         ImGui::SetCursorScreenPos(tile_pos);
         ImGui::InvisibleButton("CloudIndicatorBtn", ImVec2(ind_tile_w, ind_tile_h));
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Cloud Library (Disabled — coming in a future milestone)");
+            if (cloud_status == CloudStatus::Fetching) {
+                ImGui::SetTooltip("Fetching album metadata, cover art & articles...");
+            } else if (cloud_status == CloudStatus::Succeeded) {
+                ImGui::SetTooltip("Album metadata & artwork cached locally");
+            } else if (cloud_status == CloudStatus::Failed) {
+                ImGui::SetTooltip("Metadata/artwork fetch failed");
+            } else {
+                ImGui::SetTooltip("Cloud Enrichment inactive");
+            }
         }
     }
 

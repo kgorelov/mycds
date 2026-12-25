@@ -543,6 +543,255 @@ std::optional<EditorialArticle> fetch_wikipedia_summary(
     };
 }
 
+namespace {
+
+std::string mime_to_extension(std::string_view mime) {
+    const std::string lower = to_lower_ascii(mime);
+    if (lower.find("png") != std::string::npos) return ".png";
+    if (lower.find("webp") != std::string::npos) return ".webp";
+    if (lower.find("gif") != std::string::npos) return ".gif";
+    return ".jpg";
+}
+
+bool is_safe_cache_key(std::string_view key) {
+    if (key.empty() || key.size() > 128U) return false;
+    for (const unsigned char c : key) {
+        if (!std::isalnum(c) && c != '-' && c != '_') return false;
+    }
+    return true;
+}
+
+bool atomic_write_bytes(const fs::path& dst, const void* data, std::size_t size) {
+    std::error_code ec;
+    if (dst.has_parent_path()) {
+        fs::create_directories(dst.parent_path(), ec);
+        if (ec) return false;
+    }
+    const fs::path tmp = dst.string() + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) return false;
+        if (size > 0U) {
+            out.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(size));
+        }
+        out.flush();
+        if (!out.good()) {
+            out.close();
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+    fs::rename(tmp, dst, ec);
+    if (ec) {
+        fs::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
+
+bool enrichment_has_transient_failure(const EnrichmentResult& result) {
+    for (const auto& w : result.warnings) {
+        if (w.rfind("MusicBrainz lookup skipped:", 0) == 0 ||
+            w.rfind("Cover Art Archive skipped:", 0) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+std::filesystem::path default_enrichment_cache_root() {
+    if (const char* xdg_cache = std::getenv("XDG_CACHE_HOME"); xdg_cache && xdg_cache[0] != '\0') {
+        return fs::path(xdg_cache) / "mycds" / "enrichment";
+    }
+    if (const char* home = std::getenv("HOME"); home && home[0] != '\0') {
+        return fs::path(home) / ".cache" / "mycds" / "enrichment";
+    }
+    return fs::current_path() / ".cache" / "mycds" / "enrichment";
+}
+
+std::optional<EnrichmentResult> load_enrichment_cache(
+    std::string_view toc_signature,
+    const std::filesystem::path& cache_root) {
+    if (!is_safe_cache_key(toc_signature)) {
+        return std::nullopt;
+    }
+    const fs::path dir = cache_root / std::string(toc_signature);
+    const fs::path manifest_path = dir / "enrichment.json";
+    std::error_code ec;
+    if (!fs::exists(manifest_path, ec) || !fs::is_regular_file(manifest_path, ec)) {
+        return std::nullopt;
+    }
+
+    const auto manifest_bytes = read_file_bytes_checked(manifest_path);
+    if (manifest_bytes.empty()) {
+        return std::nullopt;
+    }
+    const std::string_view json_text(
+        reinterpret_cast<const char*>(manifest_bytes.data()), manifest_bytes.size());
+    const auto root = parse_json(json_text);
+    if (!root.has_value() || root->type != JsonValue::Type::Object) {
+        return std::nullopt;
+    }
+    if (!root->get_bool("complete").value_or(false)) {
+        return std::nullopt;
+    }
+
+    EnrichmentResult result{};
+    if (const auto mbid = root->get_string("musicBrainzReleaseId")) {
+        result.musicBrainzReleaseId = std::string(*mbid);
+    }
+    if (const auto wiki = root->get_string("wikipediaPageUrl")) {
+        result.wikipediaPageUrl = std::string(*wiki);
+    }
+    if (const JsonValue* dm = root->get_object("discMetadata")) {
+        if (const auto s = dm->get_string("title")) result.discMetadata.title = std::string(*s);
+        if (const auto s = dm->get_string("performer")) result.discMetadata.performer = std::string(*s);
+        if (const auto s = dm->get_string("songwriter")) result.discMetadata.songwriter = std::string(*s);
+        if (const auto s = dm->get_string("catalog")) result.discMetadata.catalog = std::string(*s);
+        if (const auto s = dm->get_string("genre")) result.discMetadata.genre = std::string(*s);
+        if (const auto n = dm->get_int("releaseYear")) result.discMetadata.releaseYear = static_cast<int>(*n);
+        if (const auto s = dm->get_string("databaseProvider")) result.discMetadata.databaseProvider = std::string(*s);
+        if (const auto s = dm->get_string("databaseDiscId")) result.discMetadata.databaseDiscId = std::string(*s);
+        if (const auto s = dm->get_string("externalRecordId")) result.discMetadata.externalRecordId = std::string(*s);
+        if (const auto s = dm->get_string("lookupTimestamp")) result.discMetadata.lookupTimestamp = std::string(*s);
+        if (const auto s = dm->get_string("comment")) result.discMetadata.comment = std::string(*s);
+    }
+    if (const JsonValue* tms = root->get_array("trackMetadata")) {
+        for (const auto& t : tms->array_val) {
+            if (t.type != JsonValue::Type::Object) continue;
+            mycds::TrackMetadata tm{};
+            tm.trackNumber = static_cast<int>(t.get_int("trackNumber").value_or(0));
+            if (const auto s = t.get_string("title")) tm.title = std::string(*s);
+            if (const auto s = t.get_string("performer")) tm.performer = std::string(*s);
+            if (const auto s = t.get_string("songwriter")) tm.songwriter = std::string(*s);
+            if (const auto s = t.get_string("isrc")) tm.isrc = std::string(*s);
+            if (tm.trackNumber > 0) {
+                result.trackMetadata.push_back(std::move(tm));
+            }
+        }
+    }
+    if (const JsonValue* eds = root->get_array("editorialArticles")) {
+        for (const auto& e : eds->array_val) {
+            if (e.type != JsonValue::Type::Object) continue;
+            EditorialArticle ed{};
+            if (const auto s = e.get_string("sourceName")) ed.sourceName = std::string(*s);
+            if (const auto s = e.get_string("sourceUrl")) ed.sourceUrl = std::string(*s);
+            if (const auto s = e.get_string("language")) ed.language = std::string(*s);
+            if (const auto s = e.get_string("text")) ed.text = std::string(*s);
+            if (!ed.text.empty()) {
+                result.editorialArticles.push_back(std::move(ed));
+            }
+        }
+    }
+    if (const JsonValue* arts = root->get_array("artworks")) {
+        for (const auto& a : arts->array_val) {
+            if (a.type != JsonValue::Type::Object) continue;
+            const auto file_opt = a.get_string("filename");
+            if (!file_opt.has_value() || file_opt->empty()) continue;
+            const fs::path art_path = dir / "artwork" / std::string(*file_opt);
+            auto bytes = read_file_bytes_checked(art_path);
+            if (bytes.empty()) {
+                return std::nullopt;
+            }
+            DiscoveredArtwork art{};
+            if (const auto rs = a.get_string("role")) {
+                if (const auto parsed = parse_artwork_role(*rs)) art.role = *parsed;
+            }
+            art.index = static_cast<std::uint32_t>(a.get_uint("index").value_or(0));
+            if (const auto s = a.get_string("label")) art.label = std::string(*s);
+            if (const auto s = a.get_string("subtitle")) art.subtitle = std::string(*s);
+            if (const auto s = a.get_string("mimeType")) art.mimeType = std::string(*s);
+            art.data = std::move(bytes);
+            result.artworks.push_back(std::move(art));
+        }
+    }
+
+    return result;
+}
+
+void save_enrichment_cache(
+    std::string_view toc_signature,
+    const EnrichmentResult& result,
+    const std::filesystem::path& cache_root) {
+    if (!is_safe_cache_key(toc_signature)) {
+        return;
+    }
+    if (enrichment_has_transient_failure(result)) {
+        return;
+    }
+
+    const fs::path dir = cache_root / std::string(toc_signature);
+    JsonValue root = JsonValue::make_object();
+    root.object_val["schemaVersion"] = JsonValue::make_int(1);
+    root.object_val["complete"] = JsonValue::make_bool(true);
+    root.object_val["musicBrainzReleaseId"] = JsonValue::make_string(result.musicBrainzReleaseId);
+    root.object_val["wikipediaPageUrl"] = JsonValue::make_string(result.wikipediaPageUrl);
+
+    JsonValue dm = JsonValue::make_object();
+    dm.object_val["title"] = JsonValue::make_string(result.discMetadata.title);
+    dm.object_val["performer"] = JsonValue::make_string(result.discMetadata.performer);
+    dm.object_val["songwriter"] = JsonValue::make_string(result.discMetadata.songwriter);
+    dm.object_val["catalog"] = JsonValue::make_string(result.discMetadata.catalog);
+    dm.object_val["genre"] = JsonValue::make_string(result.discMetadata.genre);
+    dm.object_val["releaseYear"] = result.discMetadata.releaseYear.has_value()
+        ? JsonValue::make_int(*result.discMetadata.releaseYear)
+        : JsonValue::make_null();
+    dm.object_val["databaseProvider"] = JsonValue::make_string(result.discMetadata.databaseProvider);
+    dm.object_val["databaseDiscId"] = JsonValue::make_string(result.discMetadata.databaseDiscId);
+    dm.object_val["externalRecordId"] = JsonValue::make_string(result.discMetadata.externalRecordId);
+    dm.object_val["lookupTimestamp"] = JsonValue::make_string(result.discMetadata.lookupTimestamp);
+    dm.object_val["comment"] = JsonValue::make_string(result.discMetadata.comment);
+    root.object_val["discMetadata"] = std::move(dm);
+
+    JsonValue tms = JsonValue::make_array();
+    for (const auto& t : result.trackMetadata) {
+        JsonValue obj = JsonValue::make_object();
+        obj.object_val["trackNumber"] = JsonValue::make_int(t.trackNumber);
+        obj.object_val["title"] = JsonValue::make_string(t.title);
+        obj.object_val["performer"] = JsonValue::make_string(t.performer);
+        obj.object_val["songwriter"] = JsonValue::make_string(t.songwriter);
+        obj.object_val["isrc"] = JsonValue::make_string(t.isrc);
+        tms.array_val.push_back(std::move(obj));
+    }
+    root.object_val["trackMetadata"] = std::move(tms);
+
+    JsonValue eds = JsonValue::make_array();
+    for (const auto& e : result.editorialArticles) {
+        JsonValue obj = JsonValue::make_object();
+        obj.object_val["sourceName"] = JsonValue::make_string(e.sourceName);
+        obj.object_val["sourceUrl"] = JsonValue::make_string(e.sourceUrl);
+        obj.object_val["language"] = JsonValue::make_string(e.language);
+        obj.object_val["text"] = JsonValue::make_string(e.text);
+        eds.array_val.push_back(std::move(obj));
+    }
+    root.object_val["editorialArticles"] = std::move(eds);
+
+    JsonValue arts = JsonValue::make_array();
+    for (const auto& a : result.artworks) {
+        if (a.data.empty()) continue;
+        const std::string fname =
+            std::string(to_string(a.role)) + "_" + std::to_string(a.index) + mime_to_extension(a.mimeType);
+        const fs::path art_path = dir / "artwork" / fname;
+        if (!atomic_write_bytes(art_path, a.data.data(), a.data.size())) {
+            continue;
+        }
+        JsonValue obj = JsonValue::make_object();
+        obj.object_val["role"] = JsonValue::make_string(to_string(a.role));
+        obj.object_val["index"] = JsonValue::make_uint(a.index);
+        obj.object_val["label"] = JsonValue::make_string(a.label);
+        obj.object_val["subtitle"] = JsonValue::make_string(a.subtitle);
+        obj.object_val["mimeType"] = JsonValue::make_string(a.mimeType);
+        obj.object_val["filename"] = JsonValue::make_string(fname);
+        arts.array_val.push_back(std::move(obj));
+    }
+    root.object_val["artworks"] = std::move(arts);
+
+    const std::string serialized = serialize_json(root);
+    (void)atomic_write_bytes(dir / "enrichment.json", serialized.data(), serialized.size());
+}
+
 DiscEnrichmentPipeline::DiscEnrichmentPipeline(
     std::shared_ptr<IHttpClient> http_client,
     std::shared_ptr<mycds::CddbHttpTransport> cddb_transport)

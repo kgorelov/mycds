@@ -13,6 +13,10 @@
 #include "library/library_metadata_cache.hpp"
 #include "source/physical_cd_source.hpp"
 
+namespace mycds::library {
+struct EnrichmentResult;
+}
+
 namespace mycds::gui {
 
 /// Tracks short-click vs. long-press seeking for transport Prev/Next buttons.
@@ -126,7 +130,12 @@ struct GuiSessionState {
     SettingsViewState settings_screen{};
 
     struct RecordImportJob;
+    struct EnrichmentJob;
     std::unique_ptr<RecordImportJob> record_job_{};
+    std::unique_ptr<EnrichmentJob> enrichment_job_{};
+    std::string last_enrichment_toc_sig_{};
+    std::string cached_enrichment_toc_sig_{};
+    std::shared_ptr<const mycds::library::EnrichmentResult> cached_enrichment_{};
     mutable std::string record_check_key_{};
     mutable bool record_check_cached_result_{false};
     mutable std::string record_check_cached_reason_{};
@@ -138,10 +147,13 @@ struct GuiSessionState {
     GuiSessionState& operator=(const GuiSessionState&) = delete;
 
     [[nodiscard]] bool is_record_import_active() const noexcept;
+    [[nodiscard]] bool is_enrichment_active() const noexcept;
     [[nodiscard]] bool can_record_current_disc(std::string* out_reason = nullptr) const;
     bool start_record_import(const std::filesystem::path& descriptor_path, bool close_eject_menu);
     void cancel_record_import();
     void poll_record_import();
+    void poll_background_enrichment();
+    void cancel_background_enrichment();
     void invalidate_record_check_cache() noexcept;
 
     void load_persistent_state();

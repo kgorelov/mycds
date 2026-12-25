@@ -21,8 +21,11 @@ struct ImportOptions {
     bool allowDuplicateToc{false};
     bool enrich{true};
     EnrichmentOptions enrichmentOptions{};
+    std::shared_ptr<const EnrichmentResult> preEnriched{};
+    std::filesystem::path enrichmentCacheRoot{};
     std::function<void(std::string_view status)> onProgress{};
     std::function<void(std::uint64_t bytesDone, std::uint64_t bytesTotal)> onBytesProgress{};
+    std::atomic<bool>* fetchingEnrichmentFlag{nullptr};
     std::atomic<bool>* cancelFlag{nullptr};
 };
 

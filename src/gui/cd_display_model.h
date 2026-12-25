@@ -38,6 +38,13 @@ enum class CddbStatus {
     Failed
 };
 
+enum class CloudStatus {
+    Inactive,
+    Fetching,
+    Succeeded,
+    Failed
+};
+
 enum class EjectMenuScreen {
     Cd,
     ImageFile,
@@ -291,6 +298,11 @@ public:
 
     [[nodiscard]] double uptime_seconds() const;
     [[nodiscard]] bool is_cloud_active() const;
+    [[nodiscard]] CloudStatus cloud_status() const noexcept;
+    void set_cloud_status(CloudStatus status) noexcept;
+    void apply_enrichment_metadata(
+        const mycds::DiscMetadata& disc_meta,
+        const std::vector<mycds::TrackMetadata>& track_meta);
     [[nodiscard]] bool is_cddb_active() const;
     [[nodiscard]] CddbStatus cddb_status() const;
     void retry_cddb_lookup();
@@ -341,6 +353,7 @@ private:
     // Asynchronous CDDB lookup state
     struct AsyncCddbResult;
     CddbStatus cddb_status_{CddbStatus::Inactive};
+    CloudStatus cloud_status_{CloudStatus::Inactive};
     std::shared_ptr<mycds::CddbHttpTransport> cddb_transport_{};
     std::mutex cddb_mutex_{};
     std::thread cddb_thread_{};

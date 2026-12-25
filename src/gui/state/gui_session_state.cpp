@@ -1,9 +1,11 @@
 #include "gui/state/gui_session_state.h"
 
+#include "library/disc_enrichment.hpp"
 #include "library/disc_identity.hpp"
 #include "library/disc_importer.hpp"
 #include "library/library_error.hpp"
 #include "library/mock_library.hpp"
+#include "metadata/cddb_disc_id.hpp"
 #include "source/image_source.hpp"
 
 #include <algorithm>
@@ -18,12 +20,24 @@ struct GuiSessionState::RecordImportJob {
     bool active{false};
     std::atomic<bool> done{false};
     std::atomic<bool> cancel_requested{false};
+    std::atomic<bool> fetching_enrichment{false};
     std::atomic<std::uint32_t> progress_bp{0}; // 0..10000 basis points
     std::thread worker{};
     std::mutex mutex{};
     std::vector<std::string> touched_library_ids{};
     std::string result_summary{};
     bool result_is_error{false};
+};
+
+struct GuiSessionState::EnrichmentJob {
+    bool active{false};
+    std::string toc_sig{};
+    std::atomic<bool> done{false};
+    std::atomic<bool> cancel_requested{false};
+    std::thread worker{};
+    std::mutex mutex{};
+    std::shared_ptr<mycds::library::EnrichmentResult> result{};
+    bool failed{false};
 };
 
 GuiSessionState::GuiSessionState()
@@ -42,10 +56,17 @@ GuiSessionState::GuiSessionState(mycds::PlaybackControllerConfig controller_conf
 
 GuiSessionState::~GuiSessionState() {
     cancel_record_import();
+    cancel_background_enrichment();
 }
 
 bool GuiSessionState::is_record_import_active() const noexcept {
     return record_job_ && record_job_->active;
+}
+
+bool GuiSessionState::is_enrichment_active() const noexcept {
+    return (enrichment_job_ && enrichment_job_->active) ||
+           (record_job_ && record_job_->active &&
+            record_job_->fetching_enrichment.load(std::memory_order_relaxed));
 }
 
 void GuiSessionState::invalidate_record_check_cache() noexcept {
@@ -189,10 +210,26 @@ bool GuiSessionState::start_record_import(
         }
     }
 
+    // Immediately engage record mode so the display turns red and the Record button
+    // stays pushed on the very same frame without waiting for network enrichment.
     if (close_eject_menu) {
         model.close_eject_menu();
     }
     model.start_recording_external();
+
+    // Reuse already-fetched enrichment if it matches the currently loaded disc.
+    std::shared_ptr<const mycds::library::EnrichmentResult> pre_enriched;
+    std::string current_toc_sig;
+    if (model.has_real_source() && model.has_disc()) {
+        try {
+            current_toc_sig = mycds::library::compute_toc_signature(
+                model.disc_layout().discInfo, model.disc_layout().tracks);
+        } catch (...) {
+        }
+    }
+    if (!current_toc_sig.empty() && current_toc_sig == cached_enrichment_toc_sig_ && cached_enrichment_) {
+        pre_enriched = cached_enrichment_;
+    }
 
     auto job = std::make_unique<RecordImportJob>();
     job->active = true;
@@ -200,7 +237,7 @@ bool GuiSessionState::start_record_import(
 
     const std::filesystem::path desc_copy = descriptor_path;
     const std::size_t target_count = targets.size();
-    job->worker = std::thread([job_ptr, desc_copy, targets = std::move(targets), target_count]() {
+    job->worker = std::thread([job_ptr, desc_copy, targets = std::move(targets), target_count, pre_enriched]() {
         mycds::library::DiscImporter importer;
         std::size_t imported_count = 0;
         std::size_t already_exists_count = 0;
@@ -224,6 +261,7 @@ bool GuiSessionState::start_record_import(
                     mycds::library::ImportOptions{
                         .descriptorPath = desc_copy,
                         .enrich = true,
+                        .preEnriched = pre_enriched,
                         .onBytesProgress = [job_ptr, i, target_count](
                                                std::uint64_t done, std::uint64_t total) {
                             const double inner = (total > 0U)
@@ -235,6 +273,7 @@ bool GuiSessionState::start_record_import(
                                 static_cast<std::uint32_t>(std::clamp(overall * 10000.0, 0.0, 10000.0)),
                                 std::memory_order_relaxed);
                         },
+                        .fetchingEnrichmentFlag = &job_ptr->fetching_enrichment,
                         .cancelFlag = &job_ptr->cancel_requested,
                     });
                 if (disc_label.empty()) {
@@ -354,6 +393,9 @@ void GuiSessionState::poll_record_import() {
         }
         record_job_.reset();
         model.finish_recording_external();
+        if (model.cloud_status() == CloudStatus::Fetching) {
+            model.set_cloud_status(is_err ? CloudStatus::Failed : CloudStatus::Succeeded);
+        }
 
         bool refresh_selected = (library_screen.selected_library_id == "__all__" && !touched.empty());
         for (const auto& id : touched) {
@@ -375,8 +417,156 @@ void GuiSessionState::poll_record_import() {
         return;
     }
 
+    if (record_job_->fetching_enrichment.load(std::memory_order_relaxed)) {
+        model.set_cloud_status(CloudStatus::Fetching);
+    } else if (model.cloud_status() == CloudStatus::Fetching && !enrichment_job_) {
+        model.set_cloud_status(CloudStatus::Succeeded);
+    }
+
     const double frac = static_cast<double>(record_job_->progress_bp.load(std::memory_order_relaxed)) / 10000.0;
     model.set_recording_progress(frac);
+}
+
+void GuiSessionState::cancel_background_enrichment() {
+    if (!enrichment_job_) {
+        return;
+    }
+    enrichment_job_->cancel_requested.store(true, std::memory_order_relaxed);
+    if (enrichment_job_->worker.joinable()) {
+        enrichment_job_->worker.join();
+    }
+    enrichment_job_.reset();
+    if (model.cloud_status() == CloudStatus::Fetching) {
+        model.set_cloud_status(CloudStatus::Inactive);
+    }
+}
+
+void GuiSessionState::poll_background_enrichment() {
+    if (enrichment_job_ && enrichment_job_->active) {
+        if (enrichment_job_->done.load(std::memory_order_acquire)) {
+            if (enrichment_job_->worker.joinable()) {
+                enrichment_job_->worker.join();
+            }
+            std::shared_ptr<mycds::library::EnrichmentResult> res;
+            std::string finished_toc;
+            bool failed = false;
+            {
+                std::lock_guard<std::mutex> lock(enrichment_job_->mutex);
+                res = std::move(enrichment_job_->result);
+                finished_toc = enrichment_job_->toc_sig;
+                failed = enrichment_job_->failed;
+            }
+            enrichment_job_.reset();
+
+            if (res) {
+                cached_enrichment_toc_sig_ = finished_toc;
+                cached_enrichment_ = res;
+                model.apply_enrichment_metadata(res->discMetadata, res->trackMetadata);
+                model.set_cloud_status(failed ? CloudStatus::Failed : CloudStatus::Succeeded);
+            } else {
+                model.set_cloud_status(CloudStatus::Failed);
+            }
+        } else {
+            model.set_cloud_status(CloudStatus::Fetching);
+        }
+        return;
+    }
+
+    if (is_record_import_active()) {
+        return;
+    }
+
+    if (!model.has_real_source() || model.is_loading_disc() || !model.has_disc()) {
+        if (!last_enrichment_toc_sig_.empty()) {
+            last_enrichment_toc_sig_.clear();
+            cached_enrichment_toc_sig_.clear();
+            cached_enrichment_.reset();
+            model.set_cloud_status(CloudStatus::Inactive);
+        }
+        return;
+    }
+
+    const auto& layout = model.disc_layout();
+    std::string toc_sig;
+    try {
+        toc_sig = mycds::library::compute_toc_signature(layout.discInfo, layout.tracks);
+    } catch (...) {
+        return;
+    }
+    if (toc_sig.empty() || toc_sig == last_enrichment_toc_sig_) {
+        return;
+    }
+    last_enrichment_toc_sig_ = toc_sig;
+    cached_enrichment_toc_sig_.clear();
+    cached_enrichment_.reset();
+
+    // Skip network enrichment if this disc is already present in an enabled library.
+    for (const auto& m : library_screen.manager.libraries()) {
+        if (!m.config.enabled || !m.online || !m.library) continue;
+        try {
+            if (!m.library->findDiscsByToc(toc_sig).empty()) {
+                model.set_cloud_status(CloudStatus::Inactive);
+                return;
+            }
+        } catch (...) {
+        }
+    }
+
+    // Fast path: reuse local enrichment cache with zero network traffic.
+    if (auto cached = mycds::library::load_enrichment_cache(toc_sig)) {
+        auto shared = std::make_shared<mycds::library::EnrichmentResult>(std::move(*cached));
+        cached_enrichment_toc_sig_ = toc_sig;
+        cached_enrichment_ = shared;
+        model.apply_enrichment_metadata(shared->discMetadata, shared->trackMetadata);
+        model.set_cloud_status(CloudStatus::Succeeded);
+        return;
+    }
+
+    // Spawn background enrichment and flash the CLOUD indicator rapidly.
+    auto job = std::make_unique<EnrichmentJob>();
+    job->active = true;
+    job->toc_sig = toc_sig;
+    EnrichmentJob* job_ptr = job.get();
+
+    const mycds::DiscInfo disc_info = layout.discInfo;
+    const std::vector<mycds::TrackInfo> tracks = layout.tracks;
+    const mycds::DiscMetadata embedded_disc = layout.discMetadata;
+    const std::vector<mycds::TrackMetadata> embedded_tracks = layout.trackMetadata;
+    const std::filesystem::path src_path(model.source_path());
+
+    model.set_cloud_status(CloudStatus::Fetching);
+    job->worker = std::thread([job_ptr, toc_sig, disc_info, tracks, embedded_disc, embedded_tracks, src_path]() {
+        try {
+            std::string cddb_id;
+            try {
+                cddb_id = mycds::calculate_cddb_disc_id(disc_info, tracks).discIdHex;
+            } catch (...) {
+            }
+            mycds::library::LocalCompanionAssets local_assets;
+            if (!src_path.empty() && src_path.string().rfind("/dev/", 0) != 0) {
+                std::error_code ec;
+                if (std::filesystem::exists(src_path, ec)) {
+                    local_assets = mycds::library::scan_local_companion_assets(src_path, cddb_id);
+                }
+            }
+            mycds::library::DiscEnrichmentPipeline pipeline;
+            mycds::library::EnrichmentResult res = pipeline.enrich(
+                disc_info, tracks, embedded_disc, embedded_tracks, local_assets);
+            mycds::library::save_enrichment_cache(toc_sig, res);
+            const bool had_error = !res.warnings.empty() && res.discMetadata.title.empty();
+            {
+                std::lock_guard<std::mutex> lock(job_ptr->mutex);
+                job_ptr->result = std::make_shared<mycds::library::EnrichmentResult>(std::move(res));
+                job_ptr->failed = had_error;
+            }
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(job_ptr->mutex);
+            job_ptr->failed = true;
+        }
+        job_ptr->done.store(true, std::memory_order_release);
+    });
+
+    enrichment_job_ = std::move(job);
 }
 
 void GuiSessionState::set_active_library(

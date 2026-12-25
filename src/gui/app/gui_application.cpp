@@ -406,7 +406,9 @@ int GuiApplication::run() {
         const bool user_recently_active = (now_ticks - last_user_activity_ticks < kInteractiveGracePeriodMs);
         const bool is_active_playback = session.model.is_playing() ||
                                         session.model.is_recording() ||
-                                        session.model.is_loading_disc();
+                                        session.model.is_loading_disc() ||
+                                        session.is_enrichment_active() ||
+                                        session.model.cloud_status() == CloudStatus::Fetching;
 
         SDL_Event event;
         bool had_events = false;
@@ -498,6 +500,7 @@ int GuiApplication::run() {
 
         HandlePlayerShortcuts(session, io, running);
         session.poll_record_import();
+        session.poll_background_enrichment();
         session.model.update(static_cast<double>(io.DeltaTime));
 
         if (now_ticks - last_persist_ticks >= 5000) {

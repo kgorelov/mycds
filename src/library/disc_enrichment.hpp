@@ -96,6 +96,24 @@ struct MusicBrainzLookupResult {
     std::string_view album_fallback,
     const EnrichmentOptions& options = {});
 
+/// Returns the default local enrichment cache root:
+///   $XDG_CACHE_HOME/mycds/enrichment  (or ~/.cache/mycds/enrichment).
+[[nodiscard]] std::filesystem::path default_enrichment_cache_root();
+
+/// Loads a previously cached EnrichmentResult for `toc_signature`, or std::nullopt
+/// if absent, corrupt, or incomplete.
+[[nodiscard]] std::optional<EnrichmentResult> load_enrichment_cache(
+    std::string_view toc_signature,
+    const std::filesystem::path& cache_root = default_enrichment_cache_root());
+
+/// Persists an EnrichmentResult (metadata, editorial articles, and artwork bytes)
+/// under `<cache_root>/<toc_signature>/` using atomic file writes.
+/// Skips marking the entry complete if MusicBrainz or Cover Art Archive failed.
+void save_enrichment_cache(
+    std::string_view toc_signature,
+    const EnrichmentResult& result,
+    const std::filesystem::path& cache_root = default_enrichment_cache_root());
+
 /// Orchestrates fault-tolerant metadata, artwork, and editorial enrichment.
 /// Network errors never throw; they are collected in `EnrichmentResult::warnings`.
 class DiscEnrichmentPipeline {

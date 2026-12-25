@@ -428,18 +428,55 @@ ImportResult DiscImporter::importImage(
     }
     const LocalCompanionAssets local_assets = scan_local_companion_assets(desc_path, cddb_disc_id);
 
-    // 3. Run metadata / artwork / editorial enrichment.
+    // 3. Run metadata / artwork / editorial enrichment (reusing pre-enriched or cached data).
     check_cancelled();
     EnrichmentResult enriched{};
     if (options.enrich) {
-        report("Enriching metadata and artwork...");
-        enriched = enrichment_pipeline_->enrich(
-            disc_info,
-            tracks,
-            embedded_disc_meta,
-            embedded_track_meta,
-            local_assets,
-            options.enrichmentOptions);
+        const fs::path cache_root = options.enrichmentCacheRoot.empty()
+            ? default_enrichment_cache_root()
+            : options.enrichmentCacheRoot;
+        if (options.preEnriched) {
+            enriched = *options.preEnriched;
+        } else if (auto cached = load_enrichment_cache(toc_sig, cache_root)) {
+            report("Using cached metadata and artwork...");
+            enriched = std::move(*cached);
+        } else {
+            report("Enriching metadata and artwork...");
+            if (options.fetchingEnrichmentFlag != nullptr) {
+                options.fetchingEnrichmentFlag->store(true, std::memory_order_relaxed);
+            }
+            struct FlagResetGuard {
+                std::atomic<bool>* flag;
+                ~FlagResetGuard() {
+                    if (flag != nullptr) {
+                        flag->store(false, std::memory_order_relaxed);
+                    }
+                }
+            } reset_guard{options.fetchingEnrichmentFlag};
+
+            enriched = enrichment_pipeline_->enrich(
+                disc_info,
+                tracks,
+                embedded_disc_meta,
+                embedded_track_meta,
+                local_assets,
+                options.enrichmentOptions);
+            save_enrichment_cache(toc_sig, enriched, cache_root);
+        }
+
+        // Ensure local scans/artwork override remote entries if present.
+        for (const auto& local_art : local_assets.artworks) {
+            auto it = std::find_if(
+                enriched.artworks.begin(), enriched.artworks.end(),
+                [&](const DiscoveredArtwork& a) {
+                    return a.role == local_art.role && a.index == local_art.index;
+                });
+            if (it != enriched.artworks.end()) {
+                *it = local_art;
+            } else {
+                enriched.artworks.push_back(local_art);
+            }
+        }
     } else {
         // Still apply local sidecar & embedded descriptor tags + local scans when --no-enrich is used.
         EnrichmentOptions offline_opts{};

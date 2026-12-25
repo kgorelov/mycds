@@ -148,6 +148,7 @@ bool CdDisplayModel::open_disc_source(
     reset_volume_levels();
 
     cddb_status_ = CddbStatus::Inactive;
+    cloud_status_ = CloudStatus::Inactive;
     if (disc_layout_.discMetadata.title.empty()) {
         connectivity_ = ConnectivityStatus::Connected;
         start_async_cddb_lookup();
@@ -489,6 +490,7 @@ void CdDisplayModel::poll_async_open() {
     reset_volume_levels();
 
     cddb_status_ = CddbStatus::Inactive;
+    cloud_status_ = CloudStatus::Inactive;
     if (disc_layout_.discMetadata.title.empty()) {
         connectivity_ = ConnectivityStatus::Connected;
         start_async_cddb_lookup();
@@ -526,6 +528,7 @@ void CdDisplayModel::clear_disc() noexcept {
     album_title_.clear();
     has_cddb_data_ = false;
     cddb_status_ = CddbStatus::Inactive;
+    cloud_status_ = CloudStatus::Inactive;
     connectivity_ = ConnectivityStatus::Connected;
     playing_ = false;
     recording_ = false;
@@ -1740,7 +1743,59 @@ double CdDisplayModel::uptime_seconds() const {
 }
 
 bool CdDisplayModel::is_cloud_active() const {
-    return false;
+    return cloud_status_ != CloudStatus::Inactive;
+}
+
+CloudStatus CdDisplayModel::cloud_status() const noexcept {
+    return cloud_status_;
+}
+
+void CdDisplayModel::set_cloud_status(CloudStatus status) noexcept {
+    cloud_status_ = status;
+}
+
+void CdDisplayModel::apply_enrichment_metadata(
+    const mycds::DiscMetadata& disc_meta,
+    const std::vector<mycds::TrackMetadata>& track_meta) {
+    bool updated = false;
+    auto merge_str = [&](std::string& dst, const std::string& src) {
+        if (dst.empty() && !src.empty()) {
+            dst = src;
+            updated = true;
+        }
+    };
+    merge_str(disc_layout_.discMetadata.title, disc_meta.title);
+    merge_str(disc_layout_.discMetadata.performer, disc_meta.performer);
+    merge_str(disc_layout_.discMetadata.songwriter, disc_meta.songwriter);
+    merge_str(disc_layout_.discMetadata.catalog, disc_meta.catalog);
+    merge_str(disc_layout_.discMetadata.genre, disc_meta.genre);
+    if (!disc_layout_.discMetadata.releaseYear.has_value() && disc_meta.releaseYear.has_value()) {
+        disc_layout_.discMetadata.releaseYear = disc_meta.releaseYear;
+        updated = true;
+    }
+    for (const auto& s : track_meta) {
+        auto it = std::find_if(
+            disc_layout_.trackMetadata.begin(), disc_layout_.trackMetadata.end(),
+            [&](const mycds::TrackMetadata& d) { return d.trackNumber == s.trackNumber; });
+        if (it == disc_layout_.trackMetadata.end()) {
+            disc_layout_.trackMetadata.push_back(s);
+            updated = true;
+        } else {
+            merge_str(it->title, s.title);
+            merge_str(it->performer, s.performer);
+            merge_str(it->songwriter, s.songwriter);
+            merge_str(it->isrc, s.isrc);
+        }
+    }
+    if (updated) {
+        if (has_real_source_ && controller_) {
+            try {
+                controller_->updateMetadata(disc_layout_.discMetadata, disc_layout_.trackMetadata);
+            } catch (...) {
+            }
+        }
+        apply_layout_metadata();
+    }
 }
 
 bool CdDisplayModel::is_cddb_active() const {
