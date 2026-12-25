@@ -123,6 +123,9 @@ public:
     /// Populates catalog entries from a previously loaded cache snapshot.
     void load_from_snapshot(const mycds::library::LibraryCacheSnapshot& snapshot);
 
+    /// Populates aggregated "All Libraries" entries while preserving each disc's owning libraryId.
+    void load_from_snapshots(const std::vector<mycds::library::LibraryCacheSnapshot>& snapshots);
+
     [[nodiscard]] const std::vector<LibraryEntry>& entries() const noexcept;
     [[nodiscard]] const LibraryEntry* find_by_disc_uid(std::string_view disc_uid) const noexcept;
     [[nodiscard]] const LibraryEntry* find_by_album(std::string_view artist,

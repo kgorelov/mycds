@@ -156,15 +156,28 @@ void HiFiRackEngine::render(GuiSessionState& state, const UiFrameContext& frame)
                     }
                 }
             }
-            if (!cover_tex.valid() &&
-                state.library_screen.active_library && !state.library_screen.active_disc_uid.empty()) {
-                cover_tex = state.library_screen.artwork_textures.get_or_load(
-                    state.library_screen.active_library.get(),
-                    state.library_screen.active_cache.get(),
-                    state.library_screen.active_disc_uid,
-                    mycds::library::ArtworkRole::FrontCover,
-                    0,
-                    mycds::library::ArtworkVariant::ThumbnailMedium);
+            if (!cover_tex.valid() && !state.library_screen.active_disc_uid.empty()) {
+                const mycds::library::ILibrary* art_lib = state.library_screen.active_library.get();
+                const mycds::library::LibraryMetadataCache* art_cache = state.library_screen.active_cache.get();
+                if (!art_lib) {
+                    if (const auto* entry =
+                            state.library_screen.catalog.find_by_disc_uid(state.library_screen.active_disc_uid);
+                        entry != nullptr && !entry->libraryId.empty()) {
+                        if (const auto* managed = state.library_screen.manager.findById(entry->libraryId)) {
+                            art_lib = managed->library.get();
+                            art_cache = managed->cache.get();
+                        }
+                    }
+                }
+                if (art_lib != nullptr) {
+                    cover_tex = state.library_screen.artwork_textures.get_or_load(
+                        art_lib,
+                        art_cache,
+                        state.library_screen.active_disc_uid,
+                        mycds::library::ArtworkRole::FrontCover,
+                        0,
+                        mycds::library::ArtworkVariant::ThumbnailMedium);
+                }
             }
             RenderCdCoverWidget(
                 state.model,

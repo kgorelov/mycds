@@ -104,14 +104,24 @@ void RenderDiskInfoScreen(GuiSessionState& session, const UiTheme& theme) {
                     std::to_string(art.index);
                 art_tex = session.library_screen.artwork_textures.get_or_load_bytes(key, art.data);
             }
-        } else if (matched_entry != nullptr && session.library_screen.active_library) {
-            art_tex = session.library_screen.artwork_textures.get_or_load(
-                session.library_screen.active_library.get(),
-                session.library_screen.active_cache.get(),
-                matched_entry->discUid,
-                active_slot.role,
-                active_slot.index,
-                mycds::library::ArtworkVariant::ThumbnailMedium);
+        } else if (matched_entry != nullptr) {
+            const mycds::library::ILibrary* art_lib = session.library_screen.active_library.get();
+            const mycds::library::LibraryMetadataCache* art_cache = session.library_screen.active_cache.get();
+            if (!art_lib && !matched_entry->libraryId.empty()) {
+                if (const auto* managed = session.library_screen.manager.findById(matched_entry->libraryId)) {
+                    art_lib = managed->library.get();
+                    art_cache = managed->cache.get();
+                }
+            }
+            if (art_lib != nullptr) {
+                art_tex = session.library_screen.artwork_textures.get_or_load(
+                    art_lib,
+                    art_cache,
+                    matched_entry->discUid,
+                    active_slot.role,
+                    active_slot.index,
+                    mycds::library::ArtworkVariant::ThumbnailMedium);
+            }
         }
         if (art_tex.valid()) {
             DrawCoverTextureFit(draw_list, art_tex, art_min, art_max, 4.0f);

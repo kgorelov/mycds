@@ -598,9 +598,24 @@ void GuiSessionState::select_managed_library(std::string_view library_id) {
         library_screen.selected_library_id = "__all__";
         library_screen.active_library.reset();
         library_screen.active_cache.reset();
-        const auto agg = library_screen.manager.buildAggregatedSnapshot();
-        library_screen.catalog.load_from_snapshot(agg);
-        library_screen.playlists = agg.playlists;
+        std::vector<mycds::library::LibraryCacheSnapshot> snapshots;
+        std::vector<mycds::library::PlaylistSummary> playlists;
+        for (const auto& entry : library_screen.manager.libraries()) {
+            if (!entry.config.enabled) continue;
+            try {
+                auto res = library_screen.manager.syncLibrary(entry.config.libraryId);
+                res.snapshot.libraryInfo.libraryId = entry.config.libraryId;
+                playlists.insert(
+                    playlists.end(),
+                    res.snapshot.playlists.begin(),
+                    res.snapshot.playlists.end());
+                snapshots.push_back(std::move(res.snapshot));
+            } catch (...) {
+                // Skip offline libraries lacking a local cache.
+            }
+        }
+        library_screen.catalog.load_from_snapshots(snapshots);
+        library_screen.playlists = std::move(playlists);
         const LibraryEntry* active = library_screen.active_disc_uid.empty()
             ? library_screen.catalog.find_by_album(model.artist_name(), model.album_title())
             : library_screen.catalog.find_by_disc_uid(library_screen.active_disc_uid);

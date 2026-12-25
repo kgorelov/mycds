@@ -485,6 +485,35 @@ void LibraryCatalogState::load_from_snapshot(const mycds::library::LibraryCacheS
     }
 }
 
+void LibraryCatalogState::load_from_snapshots(
+    const std::vector<mycds::library::LibraryCacheSnapshot>& snapshots) {
+    library_id_ = "__all__";
+    library_name_ = "All Libraries";
+    library_online_ = false;
+    catalog_revision_ = 0;
+
+    entries_.clear();
+    for (const auto& snapshot : snapshots) {
+        library_online_ = library_online_ || snapshot.libraryInfo.online;
+        const std::string& owner_id = snapshot.libraryInfo.libraryId;
+        for (const auto& disc : snapshot.discs) {
+            entries_.push_back(library_entry_from_disc_record(disc, owner_id));
+        }
+    }
+
+    std::stable_sort(entries_.begin(), entries_.end(),
+                     [](const LibraryEntry& a, const LibraryEntry& b) {
+                         const std::string aa = to_lower_ascii(a.artist);
+                         const std::string ba = to_lower_ascii(b.artist);
+                         if (aa != ba) return aa < ba;
+                         return to_lower_ascii(a.album) < to_lower_ascii(b.album);
+                     });
+
+    if (selected_index_.has_value() && *selected_index_ >= entries_.size()) {
+        selected_index_.reset();
+    }
+}
+
 const std::vector<LibraryEntry>& LibraryCatalogState::entries() const noexcept {
     return entries_;
 }

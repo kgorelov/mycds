@@ -541,5 +541,43 @@ TEST(LibraryPhase6Test, ExternalRecordingProgressScansAcrossTracks) {
     EXPECT_NEAR(model.track_elapsed_seconds(), 0.0, 0.01);
 }
 
+TEST(LibraryPhase6Test, AllLibrariesViewPreservesOwningLibraryIdPerEntry) {
+    ScopedTempDir tmp("all_libs_owner");
+    const fs::path lib_root = tmp.path() / "local_lib";
+    const fs::path src_dir = tmp.path() / "src";
+    write_cue_image(src_dir, "alb_own", "Own Artist", "Own Album", 16);
+
+    mycds::PlaybackControllerConfig cfg{};
+    cfg.audioConfig.preferredDriver = "dummy";
+    GuiSessionState session(cfg);
+    const std::string mock_id = session.library_screen.selected_library_id;
+    const std::string local_id =
+        session.library_screen.manager.addOrOpenLocalLibrary(lib_root, "Local Shelf", true, {}, true, false)
+            .config.libraryId;
+    {
+        auto* managed = session.library_screen.manager.findById(local_id);
+        ASSERT_NE(managed, nullptr);
+        mycds::library::DiscImporter importer;
+        (void)importer.importImage(*managed->library, mycds::library::ImportOptions{
+            .descriptorPath = src_dir / "alb_own.cue",
+            .enrich = false,
+        });
+    }
+
+    session.select_managed_library("__all__");
+    EXPECT_EQ(session.library_screen.selected_library_id, "__all__");
+    EXPECT_EQ(session.library_screen.catalog.entries().size(), 8U);
+
+    const auto* local_entry =
+        session.library_screen.catalog.find_by_album("Own Artist", "Own Album");
+    ASSERT_NE(local_entry, nullptr);
+    EXPECT_EQ(local_entry->libraryId, local_id);
+
+    const auto* mock_entry =
+        session.library_screen.catalog.find_by_album("Pink Floyd", "The Dark Side of the Moon");
+    ASSERT_NE(mock_entry, nullptr);
+    EXPECT_EQ(mock_entry->libraryId, mock_id);
+}
+
 } // namespace
 } // namespace mycds::gui

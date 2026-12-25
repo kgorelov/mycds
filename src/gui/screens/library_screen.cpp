@@ -331,14 +331,24 @@ void RenderLibraryScreen(GuiSessionState& session, bool just_entered, const UiTh
                 const ImVec2 case_max(case_x + case_size, card_min.y + case_size);
                 const WidgetState card_state{.enabled = true, .hovered = hovered, .pressed = false, .active = is_selected};
                 CachedTextureInfo cover_tex{};
-                if (entry->hasFrontCover && state.active_library) {
-                    cover_tex = state.artwork_textures.get_or_load(
-                        state.active_library.get(),
-                        state.active_cache.get(),
-                        entry->discUid,
-                        mycds::library::ArtworkRole::FrontCover,
-                        0,
-                        mycds::library::ArtworkVariant::ThumbnailSmall);
+                if (entry->hasFrontCover) {
+                    const mycds::library::ILibrary* art_lib = state.active_library.get();
+                    const mycds::library::LibraryMetadataCache* art_cache = state.active_cache.get();
+                    if (!art_lib && !entry->libraryId.empty()) {
+                        if (const auto* managed = state.manager.findById(entry->libraryId)) {
+                            art_lib = managed->library.get();
+                            art_cache = managed->cache.get();
+                        }
+                    }
+                    if (art_lib != nullptr) {
+                        cover_tex = state.artwork_textures.get_or_load(
+                            art_lib,
+                            art_cache,
+                            entry->discUid,
+                            mycds::library::ArtworkRole::FrontCover,
+                            0,
+                            mycds::library::ArtworkVariant::ThumbnailSmall);
+                    }
                 }
                 if (cover_tex.valid()) {
                     dl->AddRectFilled(case_min, case_max, theme.content.cover_bg, 4.0f);
