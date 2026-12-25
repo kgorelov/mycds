@@ -585,5 +585,71 @@ TEST(DiscImporterTest, LoadsAndImportsAudioDirectoryWithoutCueAndIncludesCover) 
     EXPECT_EQ(lib_src->readAudioSectors(4, 6), pcm2);
 }
 
+#ifdef MYCDS_HAVE_GDK_PIXBUF
+TEST(DiscEnrichmentTest, HigherResolutionRemoteCoverReplacesLocalAndSurvivesImport) {
+    ScopedTempDir tmp("remote_cover_upgrade");
+    const fs::path src_dir = tmp.path() / "src";
+    fs::create_directories(src_dir);
+
+    constexpr std::size_t kSectors = 8;
+    write_bytes(src_dir / "album.bin", make_pcm(kSectors));
+    const fs::path cue_path = src_dir / "album.cue";
+    write_text(cue_path,
+               "PERFORMER \"Upgrade Band\"\n"
+               "TITLE \"Upgrade Album\"\n"
+               "FILE \"album.bin\" BINARY\n"
+               "  TRACK 01 AUDIO\n"
+               "    INDEX 01 00:00:00\n");
+
+    const auto low_res_local = make_png(200, 200, 0xFF0000FFU);
+    const auto high_res_remote = make_png(600, 600, 0x00FF00FFU);
+    write_bytes(src_dir / "cover.png", low_res_local);
+
+    auto http = std::make_shared<MockHttpClient>();
+    http->responses["musicbrainz.org/ws/2/discid/"] = HttpResponse{
+        .statusCode = 200,
+        .contentType = "application/json",
+        .body = to_bytes(
+            R"({"releases":[{"id":"mbid-up","title":"Upgrade Album","artist-credit":[{"name":"Upgrade Band"}],"media":[{"tracks":[{"position":1,"title":"One"}]}]}]})"),
+    };
+    http->responses["coverartarchive.org/release/mbid-up"] = HttpResponse{
+        .statusCode = 200,
+        .contentType = "application/json",
+        .body = to_bytes(
+            R"({"images":[{"front":true,"image":"https://example.test/hi.png"}]})"),
+    };
+    http->responses["example.test/hi.png"] = HttpResponse{
+        .statusCode = 200,
+        .contentType = "image/png",
+        .body = high_res_remote,
+    };
+
+    auto pipeline = std::make_shared<DiscEnrichmentPipeline>(
+        http, std::make_shared<SilentCddbTransport>());
+    DiscImporter importer(pipeline);
+    auto lib = LocalLibrary::create(tmp.path() / "lib", "Upgrade Lib");
+    const ImportResult res = importer.importImage(*lib, ImportOptions{
+        .descriptorPath = cue_path,
+        .enrich = true,
+        .enrichmentCacheRoot = tmp.path() / "enrich_cache",
+    });
+
+    EXPECT_EQ(res.artworkCount, 1U);
+    const auto images = lib->readDiscImages(res.discUid, ArtworkQuery{
+        .role = ArtworkRole::FrontCover,
+        .variant = ArtworkVariant::Original,
+    });
+    ASSERT_EQ(images.size(), 1U);
+    EXPECT_EQ(images[0].descriptor.width, 600U);
+    EXPECT_EQ(images[0].descriptor.height, 600U);
+    EXPECT_EQ(images[0].descriptor.subtitle, "Cover Art Archive");
+
+    // Helper sanity check: equal or lower resolution does NOT replace existing.
+    EXPECT_TRUE(is_higher_quality_image(high_res_remote, low_res_local));
+    EXPECT_FALSE(is_higher_quality_image(low_res_local, high_res_remote));
+    EXPECT_FALSE(is_higher_quality_image(low_res_local, low_res_local));
+}
+#endif
+
 } // namespace
 } // namespace mycds::library

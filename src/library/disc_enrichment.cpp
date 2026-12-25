@@ -1,5 +1,6 @@
 #include "library/disc_enrichment.hpp"
 
+#include "library/image_codec.hpp"
 #include "library/library_error.hpp"
 #include "library/library_json.hpp"
 #include "metadata/cddb_disc_id.hpp"
@@ -96,9 +97,16 @@ const char* default_label_for_role(ArtworkRole role) {
     return "Artwork";
 }
 
-bool has_artwork_role(const std::vector<DiscoveredArtwork>& arts, ArtworkRole role) {
-    return std::any_of(arts.begin(), arts.end(),
-                       [role](const DiscoveredArtwork& a) { return a.role == role; });
+const DiscoveredArtwork* find_existing_artwork(
+    const std::vector<DiscoveredArtwork>& arts,
+    ArtworkRole role,
+    std::uint32_t index) {
+    for (const auto& a : arts) {
+        if (a.role == role && a.index == index) {
+            return &a;
+        }
+    }
+    return nullptr;
 }
 
 void merge_disc_metadata(mycds::DiscMetadata& dst, const mycds::DiscMetadata& src) {
@@ -407,6 +415,25 @@ MusicBrainzLookupResult query_musicbrainz_by_toc(
     return out;
 }
 
+bool is_higher_quality_image(
+    std::span<const std::byte> candidate,
+    std::span<const std::byte> existing) {
+    if (candidate.empty()) return false;
+    if (existing.empty()) return true;
+    if (!image_codec_available()) return false;
+    try {
+        const ImageDimensions cand_dim = probe_image_dimensions(candidate);
+        const ImageDimensions exist_dim = probe_image_dimensions(existing);
+        const std::uint64_t cand_px =
+            static_cast<std::uint64_t>(cand_dim.width) * static_cast<std::uint64_t>(cand_dim.height);
+        const std::uint64_t exist_px =
+            static_cast<std::uint64_t>(exist_dim.width) * static_cast<std::uint64_t>(exist_dim.height);
+        return cand_px > exist_px;
+    } catch (...) {
+        return false;
+    }
+}
+
 std::vector<DiscoveredArtwork> fetch_cover_art_archive(
     IHttpClient& http,
     std::string_view release_mbid,
@@ -474,10 +501,6 @@ std::vector<DiscoveredArtwork> fetch_cover_art_archive(
             }
         }
 
-        // Do not overwrite user-provided local scans for the same role.
-        if (has_artwork_role(existing_artworks, role)) {
-            continue;
-        }
         // Cap downloaded booklet pages to 4 to keep imports fast.
         if (role == ArtworkRole::Booklet && role_counts[role] >= 4U) {
             continue;
@@ -489,12 +512,23 @@ std::vector<DiscoveredArtwork> fetch_cover_art_archive(
             continue;
         }
 
+        const std::uint32_t slot_index = role_counts[role];
+        const DiscoveredArtwork* existing =
+            find_existing_artwork(existing_artworks, role, slot_index);
+
         const HttpResponse img_resp = http.get(
             std::string(*img_url),
             options.userAgent,
             options.connectTimeoutMs,
             options.requestTimeoutMs);
         if (!img_resp.ok() || img_resp.body.empty()) {
+            continue;
+        }
+
+        // If a local image already occupies this slot, keep the remote one only if
+        // it has strictly higher resolution.
+        if (existing != nullptr && !is_higher_quality_image(img_resp.body, existing->data)) {
+            ++role_counts[role];
             continue;
         }
 
@@ -902,10 +936,18 @@ EnrichmentResult DiscEnrichmentPipeline::enrich(
                 result.musicBrainzReleaseId,
                 result.artworks,
                 options);
-            result.artworks.insert(
-                result.artworks.end(),
-                std::make_move_iterator(remote_art.begin()),
-                std::make_move_iterator(remote_art.end()));
+            for (auto& ra : remote_art) {
+                auto it = std::find_if(
+                    result.artworks.begin(), result.artworks.end(),
+                    [&](const DiscoveredArtwork& a) {
+                        return a.role == ra.role && a.index == ra.index;
+                    });
+                if (it != result.artworks.end()) {
+                    *it = std::move(ra);
+                } else {
+                    result.artworks.push_back(std::move(ra));
+                }
+            }
         } catch (const std::exception& ex) {
             result.warnings.push_back(std::string("Cover Art Archive skipped: ") + ex.what());
         }

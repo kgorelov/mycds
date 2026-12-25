@@ -264,7 +264,8 @@ bool GuiSessionState::start_record_import(
         } catch (...) {
         }
     }
-    if (!current_toc_sig.empty() && current_toc_sig == cached_enrichment_toc_sig_ && cached_enrichment_) {
+    if (!current_toc_sig.empty() && current_toc_sig == cached_enrichment_toc_sig_ &&
+        cached_enrichment_ && !enrichment_job_) {
         pre_enriched = cached_enrichment_;
     }
 
@@ -496,6 +497,13 @@ void GuiSessionState::poll_background_enrichment() {
             enrichment_job_.reset();
 
             if (res) {
+                for (const auto& art : res->artworks) {
+                    const std::string key =
+                        "enrich:" + finished_toc + ":" +
+                        std::to_string(static_cast<int>(art.role)) + ":" +
+                        std::to_string(art.index);
+                    library_screen.artwork_textures.invalidate_disc(key);
+                }
                 cached_enrichment_toc_sig_ = finished_toc;
                 cached_enrichment_ = res;
                 model.apply_enrichment_metadata(res->discMetadata, res->trackMetadata);
@@ -559,33 +567,44 @@ void GuiSessionState::poll_background_enrichment() {
         return;
     }
 
-    // Spawn background enrichment and flash the CLOUD indicator rapidly.
-    auto job = std::make_unique<EnrichmentJob>();
-    job->active = true;
-    job->toc_sig = toc_sig;
-    EnrichmentJob* job_ptr = job.get();
-
+    // Scan local companion assets (e.g. cover.jpg inside the album directory)
+    // immediately so local artwork renders right away while remote enrichment runs.
     const mycds::DiscInfo disc_info = layout.discInfo;
     const std::vector<mycds::TrackInfo> tracks = layout.tracks;
     const mycds::DiscMetadata embedded_disc = layout.discMetadata;
     const std::vector<mycds::TrackMetadata> embedded_tracks = layout.trackMetadata;
     const std::filesystem::path src_path(model.source_path());
 
+    std::string cddb_id;
+    try {
+        cddb_id = mycds::calculate_cddb_disc_id(disc_info, tracks).discIdHex;
+    } catch (...) {
+    }
+    mycds::library::LocalCompanionAssets local_assets;
+    if (!src_path.empty() && src_path.string().rfind("/dev/", 0) != 0) {
+        std::error_code ec;
+        if (std::filesystem::exists(src_path, ec)) {
+            local_assets = mycds::library::scan_local_companion_assets(src_path, cddb_id);
+        }
+    }
+    if (!local_assets.artworks.empty()) {
+        auto immediate = std::make_shared<mycds::library::EnrichmentResult>();
+        immediate->artworks = local_assets.artworks;
+        cached_enrichment_toc_sig_ = toc_sig;
+        cached_enrichment_ = immediate;
+    }
+
+    // Spawn background enrichment and flash the CLOUD indicator rapidly.
+    auto job = std::make_unique<EnrichmentJob>();
+    job->active = true;
+    job->toc_sig = toc_sig;
+    EnrichmentJob* job_ptr = job.get();
+
     model.set_cloud_status(CloudStatus::Fetching);
-    job->worker = std::thread([job_ptr, toc_sig, disc_info, tracks, embedded_disc, embedded_tracks, src_path]() {
+    job->worker = std::thread(
+        [job_ptr, toc_sig, disc_info, tracks, embedded_disc, embedded_tracks,
+         local_assets = std::move(local_assets)]() {
         try {
-            std::string cddb_id;
-            try {
-                cddb_id = mycds::calculate_cddb_disc_id(disc_info, tracks).discIdHex;
-            } catch (...) {
-            }
-            mycds::library::LocalCompanionAssets local_assets;
-            if (!src_path.empty() && src_path.string().rfind("/dev/", 0) != 0) {
-                std::error_code ec;
-                if (std::filesystem::exists(src_path, ec)) {
-                    local_assets = mycds::library::scan_local_companion_assets(src_path, cddb_id);
-                }
-            }
             mycds::library::DiscEnrichmentPipeline pipeline;
             mycds::library::EnrichmentResult res = pipeline.enrich(
                 disc_info, tracks, embedded_disc, embedded_tracks, local_assets);

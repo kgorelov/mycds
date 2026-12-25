@@ -487,17 +487,17 @@ ImportResult DiscImporter::importImage(
             save_enrichment_cache(toc_sig, enriched, cache_root);
         }
 
-        // Ensure local scans/artwork override remote entries if present.
+        // Merge local scans/artwork without downgrading a higher-resolution remote image.
         for (const auto& local_art : local_assets.artworks) {
             auto it = std::find_if(
                 enriched.artworks.begin(), enriched.artworks.end(),
                 [&](const DiscoveredArtwork& a) {
                     return a.role == local_art.role && a.index == local_art.index;
                 });
-            if (it != enriched.artworks.end()) {
-                *it = local_art;
-            } else {
+            if (it == enriched.artworks.end()) {
                 enriched.artworks.push_back(local_art);
+            } else if (is_higher_quality_image(local_art.data, it->data)) {
+                *it = local_art;
             }
         }
     } else {

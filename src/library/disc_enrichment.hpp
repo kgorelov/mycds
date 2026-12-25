@@ -81,7 +81,15 @@ struct MusicBrainzLookupResult {
     const std::vector<mycds::TrackInfo>& tracks,
     const EnrichmentOptions& options = {});
 
-/// Fetches missing artwork roles from Cover Art Archive for a MusicBrainz release MBID.
+/// Returns true if `candidate` image bytes have strictly higher pixel resolution
+/// (width * height) than `existing`. Returns false if dimensions cannot be probed
+/// or if `candidate` is equal/smaller.
+[[nodiscard]] bool is_higher_quality_image(
+    std::span<const std::byte> candidate,
+    std::span<const std::byte> existing);
+
+/// Fetches missing (or higher-resolution replacement) artwork roles from Cover Art
+/// Archive for a MusicBrainz release MBID.
 [[nodiscard]] std::vector<DiscoveredArtwork> fetch_cover_art_archive(
     IHttpClient& http,
     std::string_view release_mbid,
