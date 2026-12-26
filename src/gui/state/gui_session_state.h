@@ -105,6 +105,8 @@ struct LibraryDialogState {
     bool import_enabled{false};
     bool icon_view{false};
     bool parent_selected{false};
+    bool focus_browser{false};
+    std::optional<std::size_t> selected_dir_idx{};
     FileBrowserState browser{};
     std::filesystem::path synced_dir{};
     std::string error_message{};

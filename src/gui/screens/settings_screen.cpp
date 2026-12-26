@@ -241,9 +241,11 @@ void open_add_library_dialog(GuiSessionState& session) {
     dlg.library_type_idx = 0;
     dlg.name_buf[0] = '\0';
     dlg.enabled = true;
-    dlg.import_enabled = false;
+    dlg.import_enabled = true;
     dlg.error_message.clear();
     dlg.parent_selected = false;
+    dlg.focus_browser = true;
+    dlg.selected_dir_idx.reset();
     dlg.icon_view = (session.model.app_settings().file_browser_view == FileBrowserViewMode::Icons);
 
     std::error_code ec;
@@ -272,6 +274,8 @@ void open_edit_library_dialog(GuiSessionState& session, const mycds::library::Ma
     dlg.import_enabled = entry.config.importEnabled;
     dlg.error_message.clear();
     dlg.parent_selected = false;
+    dlg.focus_browser = true;
+    dlg.selected_dir_idx.reset();
     dlg.icon_view = (session.model.app_settings().file_browser_view == FileBrowserViewMode::Icons);
 
     std::error_code ec;
@@ -414,6 +418,7 @@ void RenderLibraryFolderBrowser(LibraryDialogState& dlg, const UiTheme& theme, f
         dlg.synced_dir = browser.current_dir();
         std::snprintf(dlg.path_buf, sizeof(dlg.path_buf), "%s", dlg.synced_dir.string().c_str());
         dlg.parent_selected = false;
+        dlg.selected_dir_idx.reset();
     }
 
     const ImVec2 nav_pos = ImGui::GetCursorScreenPos();
@@ -428,6 +433,8 @@ void RenderLibraryFolderBrowser(LibraryDialogState& dlg, const UiTheme& theme, f
         if (const char* home = std::getenv("HOME")) {
             browser.navigate_to(home);
             dlg.parent_selected = false;
+            dlg.selected_dir_idx.reset();
+            dlg.focus_browser = true;
         }
     }
     cur_x += kIconBtnW + kIconGap;
@@ -437,6 +444,8 @@ void RenderLibraryFolderBrowser(LibraryDialogState& dlg, const UiTheme& theme, f
                                  "Root (/)", theme)) {
         browser.navigate_to("/");
         dlg.parent_selected = false;
+        dlg.selected_dir_idx.reset();
+        dlg.focus_browser = true;
     }
     cur_x += kIconBtnW + kIconGap;
 
@@ -445,6 +454,8 @@ void RenderLibraryFolderBrowser(LibraryDialogState& dlg, const UiTheme& theme, f
                                  "Parent directory (..)", theme, false, has_parent)) {
         browser.navigate_up();
         dlg.parent_selected = false;
+        dlg.selected_dir_idx.reset();
+        dlg.focus_browser = true;
     }
     cur_x += kIconBtnW + kIconGap;
 
@@ -453,6 +464,8 @@ void RenderLibraryFolderBrowser(LibraryDialogState& dlg, const UiTheme& theme, f
                                  "Refresh", theme)) {
         browser.refresh();
         dlg.parent_selected = false;
+        dlg.selected_dir_idx.reset();
+        dlg.focus_browser = true;
     }
     cur_x += kIconBtnW + 10.0f;
 
@@ -464,6 +477,7 @@ void RenderLibraryFolderBrowser(LibraryDialogState& dlg, const UiTheme& theme, f
                                  dlg.icon_view ? NavButtonIcon::ViewIcons : NavButtonIcon::ViewList,
                                  view_tip, theme, dlg.icon_view)) {
         dlg.icon_view = !dlg.icon_view;
+        dlg.focus_browser = true;
     }
 
     ImGui::SetCursorScreenPos(ImVec2(nav_pos.x, nav_pos.y + kIconBtnH + 6.0f));
@@ -480,6 +494,7 @@ void RenderLibraryFolderBrowser(LibraryDialogState& dlg, const UiTheme& theme, f
             if (std::filesystem::is_directory(dlg.path_buf, ec)) {
                 browser.navigate_to(std::filesystem::path(dlg.path_buf));
                 dlg.synced_dir = browser.current_dir();
+                dlg.focus_browser = true;
             }
         }
     }
@@ -489,29 +504,175 @@ void RenderLibraryFolderBrowser(LibraryDialogState& dlg, const UiTheme& theme, f
         if (std::filesystem::is_directory(dlg.path_buf, ec)) {
             browser.navigate_to(std::filesystem::path(dlg.path_buf));
             dlg.synced_dir = browser.current_dir();
+            dlg.focus_browser = true;
         }
     }
 
-    // Subdirectory list / icon grid
+    // Active substring filter bar (matches Image/File screen UX)
+    if (!browser.filter_query().empty()) {
+        ImGui::TextColored(theme.content.text_accent, "Filter: \"%s\"",
+                           browser.filter_query().c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Clear##LibDlgFilter")) {
+            browser.clear_filter_query();
+            dlg.parent_selected = false;
+            dlg.selected_dir_idx.reset();
+            dlg.focus_browser = true;
+        }
+    } else {
+        ImGui::Spacing();
+    }
+
+    // Subdirectory list / icon grid (already filtered by browser.filter_query())
     std::vector<const FileBrowserEntry*> dir_entries;
     for (const auto& entry : browser.entries()) {
         if (entry.isDirectory) {
             dir_entries.push_back(&entry);
         }
     }
+    if (dlg.selected_dir_idx.has_value() && *dlg.selected_dir_idx >= dir_entries.size()) {
+        if (dir_entries.empty()) {
+            dlg.selected_dir_idx.reset();
+        } else {
+            dlg.selected_dir_idx = dir_entries.size() - 1u;
+        }
+    }
 
+    const float filter_reserve = browser.filter_query().empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing();
+    const float effective_h = std::max(120.0f, browser_h - filter_reserve);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, theme.content.panel_child_bg);
-    ImGui::BeginChild("##LibDlgBrowser", ImVec2(0.0f, browser_h), true);
+    ImGui::BeginChild("##LibDlgBrowser", ImVec2(0.0f, effective_h), true,
+                      ImGuiWindowFlags_NoNavInputs);
     {
+        if (dlg.focus_browser) {
+            ImGui::SetWindowFocus();
+            dlg.focus_browser = false;
+        }
+
+        constexpr float kCardW = 132.0f;
+        constexpr float kCardH = 104.0f;
+        constexpr float kCardGap = 10.0f;
+        constexpr float kGridPad = 8.0f;
+        const int icon_cols = std::max(
+            1,
+            static_cast<int>((ImGui::GetContentRegionAvail().x - 2.0f * kGridPad + kCardGap) /
+                             (kCardW + kCardGap)));
+
+        ImGuiIO& io = ImGui::GetIO();
+        bool scroll_to_selection = false;
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !io.WantTextInput) {
+            auto move_step = [&](int step) {
+                if (dir_entries.empty()) {
+                    if (has_parent) {
+                        dlg.parent_selected = true;
+                        dlg.selected_dir_idx.reset();
+                    }
+                    return;
+                }
+                if (dlg.parent_selected) {
+                    if (step > 0) {
+                        dlg.parent_selected = false;
+                        const int target = std::clamp(step - 1, 0, static_cast<int>(dir_entries.size()) - 1);
+                        dlg.selected_dir_idx = static_cast<std::size_t>(target);
+                    }
+                } else if (!dlg.selected_dir_idx.has_value()) {
+                    dlg.selected_dir_idx = (step >= 0) ? 0u : (dir_entries.size() - 1u);
+                } else {
+                    const int cur = static_cast<int>(*dlg.selected_dir_idx);
+                    const int next = cur + step;
+                    if (next < 0 && has_parent) {
+                        dlg.parent_selected = true;
+                        dlg.selected_dir_idx.reset();
+                    } else {
+                        dlg.selected_dir_idx = static_cast<std::size_t>(
+                            std::clamp(next, 0, static_cast<int>(dir_entries.size()) - 1));
+                    }
+                }
+                scroll_to_selection = true;
+            };
+
+            if (dlg.icon_view && ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
+                move_step(-1);
+            } else if (dlg.icon_view && ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
+                move_step(1);
+            } else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
+                move_step(dlg.icon_view ? -icon_cols : -1);
+            } else if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
+                move_step(dlg.icon_view ? icon_cols : 1);
+            } else if (ImGui::IsKeyPressed(ImGuiKey_PageUp)) {
+                move_step(dlg.icon_view ? -(icon_cols * 3) : -10);
+            } else if (ImGui::IsKeyPressed(ImGuiKey_PageDown)) {
+                move_step(dlg.icon_view ? (icon_cols * 3) : 10);
+            } else if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {
+                if (dlg.parent_selected) {
+                    browser.navigate_up();
+                } else if (dlg.selected_dir_idx.has_value() && *dlg.selected_dir_idx < dir_entries.size()) {
+                    browser.navigate_to(dir_entries[*dlg.selected_dir_idx]->path);
+                }
+                dlg.parent_selected = false;
+                dlg.selected_dir_idx.reset();
+                scroll_to_selection = true;
+            } else if (ImGui::IsKeyPressed(ImGuiKey_Backspace)) {
+                if (!browser.filter_query().empty()) {
+                    std::string q = browser.filter_query();
+                    q.pop_back();
+                    browser.set_filter_query(q);
+                } else {
+                    browser.navigate_up();
+                }
+                dlg.parent_selected = false;
+                dlg.selected_dir_idx.reset();
+                scroll_to_selection = true;
+            }
+
+            if (!io.KeyCtrl && !io.KeyAlt && !io.KeySuper) {
+                std::string q = browser.filter_query();
+                bool added = false;
+                for (int k = ImGuiKey_A; k <= ImGuiKey_Z; ++k) {
+                    if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(k))) {
+                        const char base = io.KeyShift ? 'A' : 'a';
+                        q.push_back(static_cast<char>(base + (k - ImGuiKey_A)));
+                        added = true;
+                    }
+                }
+                for (int k = ImGuiKey_0; k <= ImGuiKey_9; ++k) {
+                    if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(k))) {
+                        q.push_back(static_cast<char>('0' + (k - ImGuiKey_0)));
+                        added = true;
+                    }
+                }
+                for (int k = ImGuiKey_Keypad0; k <= ImGuiKey_Keypad9; ++k) {
+                    if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(k))) {
+                        q.push_back(static_cast<char>('0' + (k - ImGuiKey_Keypad0)));
+                        added = true;
+                    }
+                }
+                if (ImGui::IsKeyPressed(ImGuiKey_Space)) {
+                    q.push_back(' ');
+                    added = true;
+                }
+                if (ImGui::IsKeyPressed(ImGuiKey_Minus)) {
+                    q.push_back(io.KeyShift ? '_' : '-');
+                    added = true;
+                }
+                if (ImGui::IsKeyPressed(ImGuiKey_Period) || ImGui::IsKeyPressed(ImGuiKey_KeypadDecimal)) {
+                    q.push_back('.');
+                    added = true;
+                }
+                if (ImGui::IsKeyPressed(ImGuiKey_Comma)) {
+                    q.push_back(',');
+                    added = true;
+                }
+                if (added) {
+                    browser.set_filter_query(q);
+                    dlg.parent_selected = false;
+                    dlg.selected_dir_idx = 0u;
+                    scroll_to_selection = true;
+                }
+            }
+        }
+
         if (dlg.icon_view) {
-            constexpr float kCardW = 132.0f;
-            constexpr float kCardH = 104.0f;
-            constexpr float kCardGap = 10.0f;
-            constexpr float kGridPad = 8.0f;
-            const int cols = std::max(
-                1,
-                static_cast<int>((ImGui::GetContentRegionAvail().x - 2.0f * kGridPad + kCardGap) /
-                                 (kCardW + kCardGap)));
             const ImVec2 origin = ImGui::GetCursorPos();
             ImDrawList* dl = ImGui::GetWindowDrawList();
             ImFont* font = ImGui::GetFont();
@@ -520,9 +681,13 @@ void RenderLibraryFolderBrowser(LibraryDialogState& dlg, const UiTheme& theme, f
 
             for (std::size_t idx = 0; idx < total_cards; ++idx) {
                 const bool is_parent = has_parent && (idx == 0);
-                const FileBrowserEntry* entry = is_parent ? nullptr : dir_entries[idx - (has_parent ? 1u : 0u)];
-                const int col = static_cast<int>(idx) % cols;
-                const int row = static_cast<int>(idx) / cols;
+                const std::size_t dir_idx = idx - (has_parent ? 1u : 0u);
+                const FileBrowserEntry* entry = is_parent ? nullptr : dir_entries[dir_idx];
+                const bool is_selected = is_parent
+                    ? dlg.parent_selected
+                    : (!dlg.parent_selected && dlg.selected_dir_idx.has_value() && *dlg.selected_dir_idx == dir_idx);
+                const int col = static_cast<int>(idx) % icon_cols;
+                const int row = static_cast<int>(idx) / icon_cols;
 
                 ImGui::SetCursorPos(ImVec2(
                     origin.x + kGridPad + static_cast<float>(col) * (kCardW + kCardGap),
@@ -532,8 +697,22 @@ void RenderLibraryFolderBrowser(LibraryDialogState& dlg, const UiTheme& theme, f
                 ImGui::PushID(static_cast<int>(idx));
                 ImGui::InvisibleButton("##DirCard", ImVec2(kCardW, kCardH));
                 const bool hovered = ImGui::IsItemHovered();
+                const bool clicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
                 const bool dbl = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
                 ImGui::PopID();
+
+                if (clicked) {
+                    if (is_parent) {
+                        dlg.parent_selected = true;
+                        dlg.selected_dir_idx.reset();
+                    } else {
+                        dlg.parent_selected = false;
+                        dlg.selected_dir_idx = dir_idx;
+                    }
+                }
+                if (is_selected && scroll_to_selection) {
+                    ImGui::SetScrollHereY(0.5f);
+                }
 
                 if (dbl) {
                     if (is_parent) {
@@ -544,10 +723,15 @@ void RenderLibraryFolderBrowser(LibraryDialogState& dlg, const UiTheme& theme, f
                     break;
                 }
 
-                const WidgetState wst{.enabled = true, .hovered = hovered, .pressed = false, .active = false};
-                if (hovered) {
+                const WidgetState wst{.enabled = true, .hovered = hovered, .pressed = false, .active = is_selected};
+                if (hovered || is_selected) {
                     dl->AddRectFilled(cmin, cmax, theme.content.card_bg.resolve(wst), 6.0f);
-                    dl->AddRect(cmin, cmax, theme.content.card_border.resolve(wst), 6.0f, 0, 1.0f);
+                    if (is_selected) {
+                        DrawDiffusedRectOutline(dl, cmin, cmax, 6.0f,
+                                                theme.controls.icon_accent.hovered, 1.5f, true, theme);
+                    } else {
+                        dl->AddRect(cmin, cmax, theme.content.card_border.resolve(wst), 6.0f, 0, 1.0f);
+                    }
                 }
                 DrawBrowserEntryIcon(
                     dl,
@@ -563,32 +747,50 @@ void RenderLibraryFolderBrowser(LibraryDialogState& dlg, const UiTheme& theme, f
                 DrawCenteredText(dl, font, fsize, cmin.x, kCardW, cmax.y - 24.0f,
                                  theme.content.card_title, label);
             }
-            const int rows = static_cast<int>((total_cards + static_cast<std::size_t>(cols) - 1u) /
-                                              static_cast<std::size_t>(cols));
+            const int rows = static_cast<int>((total_cards + static_cast<std::size_t>(icon_cols) - 1u) /
+                                              static_cast<std::size_t>(icon_cols));
             ImGui::SetCursorPos(ImVec2(origin.x, origin.y + kGridPad + static_cast<float>(rows) * (kCardH + kCardGap)));
             ImGui::Dummy(ImVec2(1.0f, 1.0f));
         } else {
             if (has_parent) {
-                if (ImGui::Selectable("[..]  Parent directory", false, ImGuiSelectableFlags_AllowDoubleClick) &&
-                    ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    browser.navigate_up();
+                if (ImGui::Selectable("[..]  Parent directory", dlg.parent_selected,
+                                      ImGuiSelectableFlags_AllowDoubleClick)) {
+                    dlg.parent_selected = true;
+                    dlg.selected_dir_idx.reset();
+                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                        browser.navigate_up();
+                    }
+                }
+                if (dlg.parent_selected && scroll_to_selection) {
+                    ImGui::SetScrollHereY(0.5f);
                 }
             }
             for (std::size_t i = 0; i < dir_entries.size(); ++i) {
                 const auto* entry = dir_entries[i];
+                const bool is_selected =
+                    !dlg.parent_selected && dlg.selected_dir_idx.has_value() && *dlg.selected_dir_idx == i;
                 ImGui::PushID(static_cast<int>(i));
                 const std::string label = "[DIR] " + entry->name;
-                if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
-                    ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    browser.navigate_to(entry->path);
-                    ImGui::PopID();
-                    break;
+                if (ImGui::Selectable(label.c_str(), is_selected,
+                                      ImGuiSelectableFlags_AllowDoubleClick)) {
+                    dlg.parent_selected = false;
+                    dlg.selected_dir_idx = i;
+                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                        browser.navigate_to(entry->path);
+                        ImGui::PopID();
+                        break;
+                    }
+                }
+                if (is_selected && scroll_to_selection) {
+                    ImGui::SetScrollHereY(0.5f);
                 }
                 ImGui::PopID();
             }
             if (dir_entries.empty()) {
                 ImGui::Spacing();
-                ImGui::TextDisabled("No subdirectories inside this folder.");
+                ImGui::TextDisabled(browser.filter_query().empty()
+                                        ? "No subdirectories inside this folder."
+                                        : "No folders match filter.");
             }
         }
     }
@@ -610,8 +812,8 @@ void RenderAddEditLibraryDialog(
 
     const char* modal_title = dlg.is_edit_mode ? "Edit Library##LibModal" : "Add Library##LibModal";
     const ImVec2 vp_size = ImGui::GetMainViewport()->Size;
-    const float modal_w = std::clamp(vp_size.x * 0.72f, 520.0f, 760.0f);
-    const float modal_h = std::clamp(vp_size.y * 0.76f, 440.0f, 600.0f);
+    const float modal_w = std::max(520.0f, vp_size.x * 0.90f);
+    const float modal_h = std::max(440.0f, vp_size.y * 0.90f);
     ImGui::SetNextWindowSize(ImVec2(modal_w, modal_h), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 
