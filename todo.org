@@ -1,9 +1,3 @@
-* Prototype
-
-* TUI
-
-Info to display:
-
 * TODO GUI
 ** DONE perf optimizations
 ** DONE Fix triangle arrows.
@@ -58,7 +52,7 @@ So, yes, the layouts are horizontal and vertical (and dynamic which decides whet
 
 ** DONE Bigger fonts in Image Load and Library
 
-** TODO Scaling factor
+** DONE Scaling factor
 In the settings. Half size. Full size. 125%.
 
 ** DONE Eject menu adaptation for vertical and dynamic layouts
@@ -67,15 +61,15 @@ In the settings. Half size. Full size. 125%.
 
 ** DONE No track info in library in minimal mode
 
-** TODO Fixed size layouts
+** DONE Fixed size layouts
 Do not allow resizing window in Vertical and Horizontal layouts, only maximizing.
 
-** TODO Playlist buttons
+** Playlist buttons (won't do for now)
   - Add to playlist
   - Lyrics
   - Remove from playlist
 
-** TODO Persistent state
+** DONE Persistent state
 In ~/.config/mycds/state.json
 
   - Window position
@@ -94,26 +88,52 @@ In ~/.config/mycds/state.json
 * DONE First fully working graphical CD player
 One command line argument
 
-* CDDB cache
+* DONE CDDB cache
 A persistent local CDDB cache
-Already kinda exists, but only for images.
 
-* Music Braiz support
+* DONE Music Braiz support
 https://musicbrainz.org/doc/MusicBrainz_Database/Download
 
 * FreeDB dump
 https://archive.org/download/freedb
 https://archive.org/download/freedb/freedb-complete-20191203.tar.bz2
 
-* Local collection
+* Library support
+** DONE Local library
 Same structure as remote.
+
+** TODO Import directories with individual files without CUE
+
+** TODO Improving import
+*** Adding directory that has an image
+*** Add a directory without entering it (selected directory)
+*** Unselect a file (select none)
+*** Adding a directory when a parent directory is selected
+
+** DONE Bug: All libraries - no covers
+
+** Setting library navigation
+*** DONE Make it fullscreen
+*** DONE Support filtering
+*** Show library stats (discs, tracks)
+
+** TODO Improve using directory images
+Currently, multiple directories are supported
+find all jpg/png in the directory
+
+** TODO Directory drag and drop to load
+
+** Non UTF8 CUE files
 
 * CD Rip
 
 * S3 collection
 
-* Flac support
+* DONE Flac support
 CUE/TOC + FLAC[s]
 
 * Multi-language support
 Locales. Translations.
+
+* Playlists management
+
