@@ -45,6 +45,8 @@ void RenderImageFileScreen(GuiSessionState& session, bool just_entered, const Ui
 
     auto try_load_selected = [&](const std::filesystem::path& file_path) {
         browser.clear_error_message();
+        session.library_screen.active_disc_uid.clear();
+        session.disk_info_screen.enriched_inlay_index = 0;
         model.open_source_async(AsyncOpenRequest{
             .path = file_path.string(),
             .is_device = false,

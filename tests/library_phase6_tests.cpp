@@ -2,12 +2,16 @@
 #include "gui/cd_display_model.h"
 #include "gui/eject_menu_state.h"
 #include "gui/state/gui_session_state.h"
+#include "library/disc_enrichment.hpp"
+#include "library/disc_identity.hpp"
 #include "library/disc_importer.hpp"
 #include "library/library_manager.hpp"
 #include "library/local_library.hpp"
 #include "library/mock_library.hpp"
+#include "source/image_source.hpp"
 
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -577,6 +581,93 @@ TEST(LibraryPhase6Test, AllLibrariesViewPreservesOwningLibraryIdPerEntry) {
         session.library_screen.catalog.find_by_album("Pink Floyd", "The Dark Side of the Moon");
     ASSERT_NE(mock_entry, nullptr);
     EXPECT_EQ(mock_entry->libraryId, mock_id);
+}
+
+TEST(LibraryPhase6Test, CachedEnrichmentWithoutArtworkStillLoadsLocalSubdirCoverAndClearsStaleUid) {
+    ScopedTempDir tmp("cache_local_art");
+    const fs::path album_dir = tmp.path() / "Артист - Альбом (2012)";
+    const fs::path images_dir = album_dir / "images";
+    const fs::path cache_home = tmp.path() / "xdg_cache";
+    fs::create_directories(images_dir);
+    fs::create_directories(cache_home);
+
+    auto write_wav = [](const fs::path& path, const std::vector<std::byte>& pcm) {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        const std::uint32_t data_size = static_cast<std::uint32_t>(pcm.size());
+        const std::uint32_t riff_size = 36U + data_size;
+        auto w16 = [&](std::uint16_t v) { out.write(reinterpret_cast<const char*>(&v), 2); };
+        auto w32 = [&](std::uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
+        out.write("RIFF", 4);
+        w32(riff_size);
+        out.write("WAVEfmt ", 8);
+        w32(16);
+        w16(1);
+        w16(2);
+        w32(44100);
+        w32(44100 * 4);
+        w16(4);
+        w16(16);
+        out.write("data", 4);
+        w32(data_size);
+        out.write(reinterpret_cast<const char*>(pcm.data()), static_cast<std::streamsize>(pcm.size()));
+    };
+
+    write_wav(album_dir / "01 Track.wav", make_pcm(8));
+    const std::vector<std::byte> cover_bytes = {
+        std::byte{0x89}, std::byte{'P'}, std::byte{'N'}, std::byte{'G'},
+        std::byte{0x0D}, std::byte{0x0A}, std::byte{0x1A}, std::byte{0x0A},
+    };
+    {
+        std::ofstream out(images_dir / "cover.png", std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(cover_bytes.data()),
+                  static_cast<std::streamsize>(cover_bytes.size()));
+    }
+
+    const char* prev_xdg_raw = std::getenv("XDG_CACHE_HOME");
+    const bool had_prev_xdg = (prev_xdg_raw != nullptr);
+    const std::string prev_xdg = had_prev_xdg ? prev_xdg_raw : "";
+    ::setenv("XDG_CACHE_HOME", cache_home.c_str(), 1);
+    struct EnvRestore {
+        bool had_prev;
+        std::string prev;
+        ~EnvRestore() {
+            if (had_prev) {
+                ::setenv("XDG_CACHE_HOME", prev.c_str(), 1);
+            } else {
+                ::unsetenv("XDG_CACHE_HOME");
+            }
+        }
+    } restore{had_prev_xdg, prev_xdg};
+
+    mycds::PlaybackControllerConfig cfg{};
+    cfg.audioConfig.preferredDriver = "dummy";
+    GuiSessionState session(cfg);
+    session.library_screen.manager.clear();
+    session.library_screen.active_disc_uid = "stale-library-disc-uid";
+
+    auto src = mycds::open_image_source(album_dir.string());
+    std::string err;
+    ASSERT_TRUE(session.model.open_disc_source(std::move(src), &err)) << err;
+    const std::string toc_sig = mycds::library::compute_toc_signature(
+        session.model.disc_layout().discInfo,
+        session.model.disc_layout().tracks);
+
+    // Pre-populate a complete cache entry with NO artwork (reproduces the stale
+    // cache hit that previously blocked images/cover.* discovery).
+    mycds::library::EnrichmentResult empty_art_cached{};
+    empty_art_cached.discMetadata.performer = "Cached Band";
+    empty_art_cached.discMetadata.title = "Cached Album";
+    mycds::library::save_enrichment_cache(toc_sig, empty_art_cached);
+
+    session.poll_background_enrichment();
+
+    EXPECT_TRUE(session.library_screen.active_disc_uid.empty());
+    ASSERT_TRUE(session.cached_enrichment_ != nullptr);
+    ASSERT_EQ(session.cached_enrichment_->artworks.size(), 1U);
+    EXPECT_EQ(session.cached_enrichment_->artworks[0].role, mycds::library::ArtworkRole::FrontCover);
+    EXPECT_EQ(session.cached_enrichment_->artworks[0].data, cover_bytes);
+    EXPECT_EQ(session.model.cloud_status(), CloudStatus::Succeeded);
+    EXPECT_FALSE(session.is_enrichment_active());
 }
 
 } // namespace

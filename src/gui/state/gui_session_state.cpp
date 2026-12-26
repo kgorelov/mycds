@@ -232,6 +232,8 @@ bool GuiSessionState::start_record_import(
     // Ensure the image is open on the main deck so its real tracks/title/duration
     // appear while the red counter scans through the disc.
     if (model.source_path() != descriptor_path.string()) {
+        library_screen.active_disc_uid.clear();
+        disk_info_screen.enriched_inlay_index = 0;
         try {
             auto src = mycds::open_image_source(descriptor_path.string());
             std::string open_err;
@@ -522,6 +524,10 @@ void GuiSessionState::poll_background_enrichment() {
     }
 
     if (!model.has_real_source() || model.is_loading_disc() || !model.has_disc()) {
+        if (!model.has_disc() && !model.is_loading_disc()) {
+            library_screen.active_disc_uid.clear();
+            disk_info_screen.enriched_inlay_index = 0;
+        }
         if (!last_enrichment_toc_sig_.empty()) {
             last_enrichment_toc_sig_.clear();
             cached_enrichment_toc_sig_.clear();
@@ -544,6 +550,7 @@ void GuiSessionState::poll_background_enrichment() {
     last_enrichment_toc_sig_ = toc_sig;
     cached_enrichment_toc_sig_.clear();
     cached_enrichment_.reset();
+    disk_info_screen.enriched_inlay_index = 0;
 
     // Skip network enrichment if this disc is already present in an enabled library.
     for (const auto& m : library_screen.manager.libraries()) {
@@ -557,18 +564,13 @@ void GuiSessionState::poll_background_enrichment() {
         }
     }
 
-    // Fast path: reuse local enrichment cache with zero network traffic.
-    if (auto cached = mycds::library::load_enrichment_cache(toc_sig)) {
-        auto shared = std::make_shared<mycds::library::EnrichmentResult>(std::move(*cached));
-        cached_enrichment_toc_sig_ = toc_sig;
-        cached_enrichment_ = shared;
-        model.apply_enrichment_metadata(shared->discMetadata, shared->trackMetadata);
-        model.set_cloud_status(CloudStatus::Succeeded);
-        return;
-    }
+    // Defensive backstop: this disc is not in any enabled library, so never let
+    // a stale library active_disc_uid leak its cover artwork onto this disc.
+    library_screen.active_disc_uid.clear();
 
-    // Scan local companion assets (e.g. cover.jpg inside the album directory)
-    // immediately so local artwork renders right away while remote enrichment runs.
+    // Scan local companion assets (e.g. cover.jpg or images/cover.jpg inside the
+    // album directory) so local artwork renders immediately and fills gaps even
+    // when an enrichment cache entry exists without artwork.
     const mycds::DiscInfo disc_info = layout.discInfo;
     const std::vector<mycds::TrackInfo> tracks = layout.tracks;
     const mycds::DiscMetadata embedded_disc = layout.discMetadata;
@@ -587,6 +589,40 @@ void GuiSessionState::poll_background_enrichment() {
             local_assets = mycds::library::scan_local_companion_assets(src_path, cddb_id);
         }
     }
+
+    // Fast path: reuse local enrichment cache with zero network traffic, while
+    // still filling missing (or lower-resolution) slots from local companion scans.
+    if (auto cached = mycds::library::load_enrichment_cache(toc_sig)) {
+        for (const auto& local_art : local_assets.artworks) {
+            auto it = std::find_if(
+                cached->artworks.begin(), cached->artworks.end(),
+                [&](const mycds::library::DiscoveredArtwork& a) {
+                    return a.role == local_art.role && a.index == local_art.index;
+                });
+            if (it == cached->artworks.end()) {
+                cached->artworks.push_back(local_art);
+                const std::string key =
+                    "enrich:" + toc_sig + ":" +
+                    std::to_string(static_cast<int>(local_art.role)) + ":" +
+                    std::to_string(local_art.index);
+                library_screen.artwork_textures.invalidate_disc(key);
+            } else if (mycds::library::is_higher_quality_image(local_art.data, it->data)) {
+                *it = local_art;
+                const std::string key =
+                    "enrich:" + toc_sig + ":" +
+                    std::to_string(static_cast<int>(local_art.role)) + ":" +
+                    std::to_string(local_art.index);
+                library_screen.artwork_textures.invalidate_disc(key);
+            }
+        }
+        auto shared = std::make_shared<mycds::library::EnrichmentResult>(std::move(*cached));
+        cached_enrichment_toc_sig_ = toc_sig;
+        cached_enrichment_ = shared;
+        model.apply_enrichment_metadata(shared->discMetadata, shared->trackMetadata);
+        model.set_cloud_status(CloudStatus::Succeeded);
+        return;
+    }
+
     if (!local_assets.artworks.empty()) {
         auto immediate = std::make_shared<mycds::library::EnrichmentResult>();
         immediate->artworks = local_assets.artworks;

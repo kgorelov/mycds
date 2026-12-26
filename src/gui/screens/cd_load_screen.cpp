@@ -24,6 +24,8 @@ void RenderCdLoadScreen(GuiSessionState& session, const UiTheme& theme) {
     auto load_drive = [&](const mycds::CdDriveInfo& drv) {
         session.persistent.last_cd_rom = drv.devicePath;
         session.save_persistent_state();
+        session.library_screen.active_disc_uid.clear();
+        session.disk_info_screen.enriched_inlay_index = 0;
         state.status_message.clear();
         state.status_is_error = false;
         model.open_source_async(AsyncOpenRequest{

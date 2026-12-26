@@ -232,17 +232,33 @@ LocalCompanionAssets scan_local_companion_assets(
         }
     }
 
-    // 2. Scan descriptor directory and optional `scans/` subdirectory for artwork.
+    // 2. Scan descriptor directory and common artwork subdirectories (case-insensitive).
     std::vector<fs::path> scan_dirs = {dir};
-    const fs::path scans_subdir = dir / "scans";
-    if (fs::exists(scans_subdir, ec) && fs::is_directory(scans_subdir, ec)) {
-        scan_dirs.push_back(scans_subdir);
+    std::vector<fs::path> art_subdirs;
+    ec.clear();
+    if (fs::exists(dir, ec) && fs::is_directory(dir, ec)) {
+        for (const auto& entry : fs::directory_iterator(
+                 dir, fs::directory_options::skip_permission_denied, ec)) {
+            if (!entry.is_directory(ec)) {
+                continue;
+            }
+            const std::string name_lower = to_lower_ascii(entry.path().filename().string());
+            if (name_lower == "scans" || name_lower == "images" ||
+                name_lower == "artwork" || name_lower == "covers" ||
+                name_lower == "cover" || name_lower == "art") {
+                art_subdirs.push_back(entry.path());
+            }
+        }
     }
+    std::sort(art_subdirs.begin(), art_subdirs.end());
+    scan_dirs.insert(scan_dirs.end(), art_subdirs.begin(), art_subdirs.end());
 
     std::map<ArtworkRole, std::uint32_t> next_index_by_role;
     for (const auto& sdir : scan_dirs) {
         std::vector<fs::path> candidates;
-        for (const auto& entry : fs::directory_iterator(sdir, ec)) {
+        ec.clear();
+        for (const auto& entry : fs::directory_iterator(
+                 sdir, fs::directory_options::skip_permission_denied, ec)) {
             if (!entry.is_regular_file(ec) || !is_supported_image_ext(entry.path())) {
                 continue;
             }

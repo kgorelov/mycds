@@ -649,6 +649,22 @@ TEST(DiscEnrichmentTest, HigherResolutionRemoteCoverReplacesLocalAndSurvivesImpo
     EXPECT_FALSE(is_higher_quality_image(low_res_local, high_res_remote));
     EXPECT_FALSE(is_higher_quality_image(low_res_local, low_res_local));
 }
+
+TEST(DiscEnrichmentTest, ScansCommonArtworkSubdirectoriesCaseInsensitively) {
+    ScopedTempDir tmp("art_subdirs");
+    const fs::path album_dir = tmp.path() / "album";
+    const fs::path images_dir = album_dir / "Images";
+    fs::create_directories(images_dir);
+
+    write_bytes(images_dir / "cover.png", make_png(32, 32, 0x112233FFU));
+    write_bytes(images_dir / "inlay.png", make_png(32, 32, 0x445566FFU));
+    write_bytes(images_dir / "cd.png", make_png(32, 32, 0x778899FFU));
+    write_bytes(images_dir / "booklet4.png", make_png(32, 32, 0xAABBCCFFU));
+    write_bytes(images_dir / "matrix.png", make_png(32, 32, 0xDDEEFF00U));
+
+    const auto assets = scan_local_companion_assets(album_dir);
+    EXPECT_EQ(assets.artworks.size(), 5U);
+}
 #endif
 
 } // namespace
